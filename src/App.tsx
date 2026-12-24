@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Toaster, toast } from 'sonner';
 import {
@@ -9,7 +9,13 @@ import {
   Settings2,
   Sparkles,
 } from 'lucide-react';
-import type { AssetSummary, KlineSourceConfig, LLMConfig } from './types/market';
+import type {
+  AssetSummary,
+  KlineSourceConfig,
+  LLMConfig,
+  NewsAIConfig,
+} from './types/market';
+import { DEFAULT_NEWS_AI_CONFIG } from './types/market';
 import {
   CRYPTO_KLINE_PROVIDERS,
   STOCK_KLINE_PROVIDERS,
@@ -23,19 +29,11 @@ import {
   getMoodFromChange,
   OvercastAtmosphere,
 } from './components/OvercastAtmosphere';
-import { OvercastHome, type OvercastViewTab } from './components/OvercastHome';
+import { OvercastHome, type OriginRect, type OvercastViewTab } from './components/OvercastHome';
 import { NewsIntelView } from './components/NewsIntelView';
 import { AIChatView } from './components/AIChatView';
 import { AssetDetailSheet } from './components/AssetDetailSheet';
-import { ChartErrorBoundary } from './components/ChartErrorBoundary';
-import { AIStrategyHub } from './components/AIStrategyHub';
 import { SettingsModal } from './components/SettingsModal';
-
-const ThreeMarketView = lazy(() =>
-  import('./components/ThreeMarketView').then((m) => ({
-    default: m.ThreeMarketView,
-  }))
-);
 
 type BottomNavTab = 'home' | 'news' | 'ai';
 
@@ -75,6 +73,7 @@ export function App() {
 
   const [heroSymbol, setHeroSymbol] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetOriginRect, setSheetOriginRect] = useState<OriginRect | null>(null);
   const [tickFlash, setTickFlash] = useState<Record<string, 'up' | 'down' | undefined>>({});
   const [newsRefreshKey, setNewsRefreshKey] = useState(0);
   const [currency, setCurrency] = useState<CurrencyCode>(() => {
@@ -89,9 +88,9 @@ export function App() {
   const [fxRates, setFxRates] = useState<Record<CurrencyCode, number>>(DEFAULT_FX_RATES);
   const [fxLive, setFxLive] = useState(false);
 
-  // Pull-to-refresh state (works with touch on mobile & drag on desktop)
+  // Pull-to-refresh state (vertical-intent gated so Android horizontal swipes never conflict)
   const [pullDist, setPullDist] = useState(0);
-  const pullStartYRef = useRef<number | null>(null);
+  const pullStartPosRef = useRef<{ x: number; y: number } | null>(null);
   const PULL_THRESHOLD = 58;
 
   const [watchlist, setWatchlist] = useState<string[]>(() => {
@@ -126,6 +125,33 @@ export function App() {
       return DEFAULT_KLINE_SOURCES;
     }
   });
+
+  const [newsAIConfig, setNewsAIConfig] = useState<NewsAIConfig>(() => {
+    try {
+      const saved = localStorage.getItem('lumina_news_ai_cfg_v1');
+      return saved
+        ? { ...DEFAULT_NEWS_AI_CONFIG, ...(JSON.parse(saved) as Partial<NewsAIConfig>) }
+        : DEFAULT_NEWS_AI_CONFIG;
+    } catch {
+      return DEFAULT_NEWS_AI_CONFIG;
+    }
+  });
+
+  const updateNewsAIConfig = useCallback((patch: Partial<NewsAIConfig>, silent = false) => {
+    setNewsAIConfig((prev) => {
+      const next: NewsAIConfig = { ...prev, ...patch };
+      try {
+        localStorage.setItem('lumina_news_ai_cfg_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setNewsRefreshKey((k) => k + 1);
+    if (!silent) {
+      toast.success(patch.lastActionNote || '消息面 AI 筛选规则已更新');
+    }
+  }, []);
 
   const updateKlineSources = useCallback((next: KlineSourceConfig) => {
     setKlineSources((prev) => {
@@ -220,10 +246,16 @@ export function App() {
     }
   };
 
-  const loadMarkets = useCallback(async (isManual = false) => {
+  const watchlistRef = useRef<string[]>(watchlist);
+  useEffect(() => {
+    watchlistRef.current = watchlist;
+  }, [watchlist]);
+
+  const loadMarkets = useCallback(async (isManual = false, customSymbols?: string[]) => {
     if (isManual) setRefreshing(true);
     try {
-      const res = await fetchMarkets();
+      const syms = customSymbols ?? watchlistRef.current;
+      const res = await fetchMarkets(syms);
       setAssets(res.markets);
       setHeroSymbol((prev) => {
         if (prev) return prev;
@@ -243,6 +275,28 @@ export function App() {
       setRefreshing(false);
     }
   }, []);
+
+  const addSymbolToWatchlist = useCallback(
+    async (symbol: string, displayLabel?: string) => {
+      const upper = symbol.trim().toUpperCase();
+      if (!upper) return;
+      const already = watchlistRef.current.includes(upper);
+      const nextList = already ? watchlistRef.current : [...watchlistRef.current, upper];
+      if (!already) {
+        setWatchlist(nextList);
+        watchlistRef.current = nextList;
+        try {
+          localStorage.setItem('lumina_watchlist_v1', JSON.stringify(nextList));
+        } catch {
+          // ignore
+        }
+        toast.success(`已添加 ${displayLabel ?? upper} 到自选`);
+      }
+      setHeroSymbol(upper);
+      await loadMarkets(false, nextList);
+    },
+    [loadMarkets]
+  );
 
   const handleChangeCurrency = useCallback((next: CurrencyCode) => {
     setCurrency(next);
@@ -362,8 +416,9 @@ export function App() {
 
   const skyMood = heroAsset ? getMoodFromChange(heroAsset.changePercent24h) : 'fog';
 
-  const openDetail = useCallback((asset: AssetSummary) => {
+  const openDetail = useCallback((asset: AssetSummary, originRect?: OriginRect) => {
     setHeroSymbol(asset.symbol);
+    setSheetOriginRect(originRect ?? null);
     setSheetOpen(true);
   }, []);
 
@@ -403,30 +458,65 @@ export function App() {
 
   const triggerPullRefresh = useCallback(async () => {
     if (refreshing) return;
-    await Promise.all([loadMarkets(true), loadFx()]);
     if (bottomTab === 'news') {
+      setRefreshing(true);
       setNewsRefreshKey((k) => k + 1);
+      window.setTimeout(() => {
+        setRefreshing(false);
+        toast.success('消息面情报已重新抓取并评判');
+      }, 950);
+      return;
     }
+    await Promise.all([loadMarkets(true), loadFx()]);
   }, [loadMarkets, loadFx, bottomTab, refreshing]);
+
+  const ptrLabels =
+    bottomTab === 'news'
+      ? {
+          idle: '下拉更新最新情报',
+          ready: '松手由 AI 重新筛选',
+          loading: '正在抓取并评判情报...',
+        }
+      : bottomTab === 'ai'
+        ? {
+            idle: '下拉同步自选上下文',
+            ready: '松手同步最新数据',
+            loading: '正在同步自选上下文...',
+          }
+        : {
+            idle: '下拉刷新行情',
+            ready: '松手立即刷新',
+            loading: '正在刷新实时行情...',
+          };
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (sheetOpen || settingsOpen || window.scrollY > 4) return;
-    pullStartYRef.current = e.touches[0].clientY;
+    if ((e.target as HTMLElement).closest('[data-no-ptr="true"]')) return;
+    pullStartPosRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (pullStartYRef.current === null || window.scrollY > 4) return;
-    const dy = e.touches[0].clientY - pullStartYRef.current;
-    if (dy > 0) {
-      setPullDist(Math.min(92, dy * 0.46));
+    if (!pullStartPosRef.current || window.scrollY > 4) return;
+    const dx = e.touches[0].clientX - pullStartPosRef.current.x;
+    const dy = e.touches[0].clientY - pullStartPosRef.current.y;
+    // Ignore horizontal swipes on Android watchlist / charts
+    if (Math.abs(dx) > Math.abs(dy) * 0.85) {
+      if (pullDist !== 0) setPullDist(0);
+      return;
+    }
+    if (dy > 10) {
+      setPullDist(Math.min(92, (dy - 10) * 0.46));
     } else {
       setPullDist(0);
     }
   };
 
   const handleTouchEnd = () => {
-    if (pullStartYRef.current === null) return;
-    pullStartYRef.current = null;
+    if (!pullStartPosRef.current) return;
+    pullStartPosRef.current = null;
     if (pullDist >= PULL_THRESHOLD) {
       void triggerPullRefresh();
     }
@@ -436,14 +526,14 @@ export function App() {
   const handlePointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch') return;
     if (sheetOpen || settingsOpen || window.scrollY > 4) return;
-    if ((e.target as HTMLElement).closest('button, input, a, canvas, svg')) return;
-    pullStartYRef.current = e.clientY;
+    if ((e.target as HTMLElement).closest('button, input, a, canvas, svg, [data-no-ptr="true"]')) return;
+    pullStartPosRef.current = { x: e.clientX, y: e.clientY };
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch') return;
-    if (pullStartYRef.current === null || window.scrollY > 4) return;
-    const dy = e.clientY - pullStartYRef.current;
+    if (!pullStartPosRef.current || window.scrollY > 4) return;
+    const dy = e.clientY - pullStartPosRef.current.y;
     if (dy > 6) setPullDist(Math.min(92, dy * 0.46));
     else setPullDist(0);
   };
@@ -465,7 +555,7 @@ export function App() {
       onPointerCancel={handlePointerUp}
     >
       <LiquidSVGFilters />
-      <OvercastAtmosphere mood={skyMood} theme={theme} />
+      <OvercastAtmosphere mood={skyMood} theme={theme} paused={sheetOpen || settingsOpen} />
 
       {/* Native iOS Liquid Glass Pull-to-Refresh Indicator */}
       <AnimatePresence>
@@ -485,7 +575,7 @@ export function App() {
               {refreshing ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F2D492]" />
-                  <span>正在刷新实时数据...</span>
+                  <span>{ptrLabels.loading}</span>
                 </>
               ) : (
                 <>
@@ -497,7 +587,7 @@ export function App() {
                     }}
                   />
                   <span>
-                    {pullDist >= PULL_THRESHOLD ? '松手立即刷新' : '下拉刷新行情'}
+                    {pullDist >= PULL_THRESHOLD ? ptrLabels.ready : ptrLabels.idle}
                   </span>
                 </>
               )}
@@ -506,33 +596,43 @@ export function App() {
         )}
       </AnimatePresence>
 
-      {/* Main Content Stage (pb-28 clears floating bottom Liquid Glass nav bar) */}
+      {/* Main Content Stage (no expensive whole-page scale during sheet zoom so Android stays 60-120fps) */}
       <motion.div
         animate={{
-          scale: sheetOpen ? 0.96 : 1,
-          opacity: sheetOpen ? 0.72 : 1,
           y: refreshing ? 36 : pullDist * 0.42,
         }}
-        transition={pullDist > 0 ? { duration: 0 } : IOS_SOFT_SPRING}
-        className="min-h-screen pb-28 origin-top"
+        transition={
+          pullDist > 0
+            ? { duration: 0 }
+            : IOS_SOFT_SPRING
+        }
+        className="relative z-10 flex min-h-[100dvh] flex-col origin-top"
+        style={{
+          paddingBottom: 'calc(88px + env(safe-area-inset-bottom, 0px))',
+        }}
       >
-        {/* Top Floating Minimal Header (Settings icon in top-left corner) */}
-        <header className="relative z-30 px-4 pt-3.5 pb-1">
+        {/* Top Floating Minimal Header (Android status-bar & cutout safe) */}
+        <header
+          className="relative z-30 shrink-0 px-4 pb-1"
+          style={{
+            paddingTop: 'max(14px, env(safe-area-inset-top, 14px))',
+          }}
+        >
           <div className="mx-auto flex max-w-[680px] items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="终端设置"
-              className="liquid-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer active:scale-90 transition-transform"
+              className="liquid-glass flex h-10 w-10 items-center justify-center rounded-full cursor-pointer active:scale-90 transition-transform"
             >
-              <Settings2 className="h-4 w-4" />
+              <Settings2 className="h-[18px] w-[18px]" />
             </button>
-            <div className="h-9 w-9" />
+            <div className="h-10 w-10" />
           </div>
         </header>
 
         {/* Active Bottom-Nav Page Content */}
-        <main className="mx-auto max-w-[680px] px-4 pt-2 space-y-5">
+        <main className="mx-auto flex w-full max-w-[680px] flex-1 flex-col px-4 pt-1">
           {loading && assets.length === 0 ? (
             <div className="pt-24 flex flex-col items-center justify-center gap-4">
               <div className="h-9 w-9 animate-spin rounded-full border-2 border-[#F2D492] border-t-transparent" />
@@ -549,7 +649,7 @@ export function App() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
                   transition={IOS_SOFT_SPRING}
-                  className="space-y-5"
+                  className="flex flex-1 flex-col"
                 >
                   <OvercastHome
                     assets={assets}
@@ -565,56 +665,11 @@ export function App() {
                     onSelectTab={setActiveTab}
                     onChangeCurrency={handleChangeCurrency}
                     onToggleWatchlist={toggleWatchlist}
+                    onAddSearchSymbol={addSymbolToWatchlist}
                     onReorderWatchlist={reorderWatchlist}
                     onFocusHero={(a) => setHeroSymbol(a.symbol)}
                     onOpenDetail={openDetail}
                   />
-
-                  <AnimatePresence mode="wait">
-                    {activeTab === '3d' && (
-                      <motion.div
-                        key="view-3d"
-                        initial={{ opacity: 0, y: 12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -8 }}
-                        transition={IOS_SOFT_SPRING}
-                      >
-                        <ChartErrorBoundary label="3D 市场星系">
-                          <Suspense
-                            fallback={
-                              <div className="overcast-group flex h-[440px] flex-col items-center justify-center gap-3 text-xs">
-                                <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#F2D492] border-t-transparent" />
-                                <span style={{ color: 'var(--text-secondary)' }}>
-                                  正在渲染 Three.js 3D 市场星系...
-                                </span>
-                              </div>
-                            }
-                          >
-                            <ThreeMarketView
-                              assets={assets}
-                              theme={theme}
-                              onSelectAsset={openDetail}
-                            />
-                          </Suspense>
-                        </ChartErrorBoundary>
-                      </motion.div>
-                    )}
-
-                    {activeTab === 'stack' && (
-                      <motion.div
-                        key="view-stack"
-                        initial={{ opacity: 0, y: 12 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -8 }}
-                        transition={IOS_SOFT_SPRING}
-                      >
-                        <AIStrategyHub
-                          assets={assets}
-                          onSelectAsset={openDetail}
-                        />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
                 </motion.div>
               )}
 
@@ -630,6 +685,10 @@ export function App() {
                     assets={assets}
                     watchlist={watchlist}
                     refreshKey={newsRefreshKey}
+                    llmConfig={llmConfig}
+                    newsAIConfig={newsAIConfig}
+                    onUpdateNewsAIConfig={updateNewsAIConfig}
+                    onOpenAIConfig={() => setBottomTab('ai')}
                     onToggleWatchlist={toggleWatchlist}
                     onOpenAsset={openDetail}
                   />
@@ -648,7 +707,10 @@ export function App() {
                     assets={assets}
                     watchlist={watchlist}
                     llmConfig={llmConfig}
+                    newsAIConfig={newsAIConfig}
                     onUpdateLLM={updateLLM}
+                    onUpdateNewsAIConfig={updateNewsAIConfig}
+                    onNavigateNews={() => setBottomTab('news')}
                   />
                 </motion.div>
               )}
@@ -716,6 +778,7 @@ export function App() {
       <AssetDetailSheet
         asset={heroAsset}
         open={sheetOpen}
+        originRect={sheetOriginRect}
         theme={theme}
         currency={currency}
         fxRates={fxRates}

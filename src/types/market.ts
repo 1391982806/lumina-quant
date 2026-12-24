@@ -218,3 +218,24 @@ export interface LLMConfig {
   model: string;
   openbbUrl: string;
 }
+
+export interface NewsAIConfig {
+  systemPrompt: string;
+  minRelevance: number;
+  onlyHighImpact: boolean;
+  blockedKeywords: string[];
+  focusTopics: string[];
+  focusSymbols: string[];
+  lastUpdatedBy?: 'user' | 'ai';
+  lastActionNote?: string;
+}
+
+export const DEFAULT_NEWS_AI_CONFIG: NewsAIConfig = {
+  systemPrompt:
+    '你是顶级买方量化研究员。请严格过滤掉仅顺带提及标的的水文、拼盘推荐（如 Top 5 Stocks）和无根据价格预测；只保留与标的强相关的实质催化（财报/指引、机构评级/目标价、ETF资金流、SEC/监管、主网升级/链上异动、重大合作）。结合标的当前 24h 涨跌幅与波动率，判断是否存在预期差或利好兑现风险，用简明中文给出可执行评判。',
+  minRelevance: 65,
+  onlyHighImpact: true,
+  blockedKeywords: ['价格预测', 'Price Prediction', 'Top 5', '3 Stocks', 'Should You Buy'],
+  focusTopics: ['财报指引', '机构/ETF资金流', '监管/SEC', '链上/主网升级'],
+  focusSymbols: [],
+};

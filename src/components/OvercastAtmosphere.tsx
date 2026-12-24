@@ -69,11 +69,15 @@ export const MOOD_PALETTES: Record<
 export function OvercastAtmosphere({
   mood,
   theme,
+  paused = false,
 }: {
   mood: MarketSkyMood;
   theme: 'dark' | 'light';
+  paused?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const palette = MOOD_PALETTES[mood];
 
   useEffect(() => {
@@ -84,19 +88,22 @@ export function OvercastAtmosphere({
 
     let rafId = 0;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let w = window.innerWidth;
-    let h = window.innerHeight;
+    let w = Math.max(window.innerWidth, document.documentElement.clientWidth, 360);
+    let h = Math.max(window.innerHeight, document.documentElement.clientHeight, 640);
 
     const resize = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      w = window.innerWidth;
-      h = window.innerHeight;
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+      w = Math.max(window.innerWidth, document.documentElement.clientWidth, 360);
+      h = Math.max(window.innerHeight, document.documentElement.clientHeight, 640);
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
     window.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('resize', resize);
 
     // Subtle pointer parallax
     let targetPx = 0;
@@ -109,38 +116,63 @@ export function OvercastAtmosphere({
     };
     window.addEventListener('pointermove', onMove, { passive: true });
 
-    const count = Math.min(82, Math.max(48, Math.floor((w * h) / 14000)));
+    const count = Math.min(84, Math.max(52, Math.floor((w * h) / 11000)));
     const particles = Array.from({ length: count }, (_, idx) => {
-      const depth = idx % 3 === 0 ? 1 : idx % 3 === 1 ? 0.62 : 0.34; // 3 depth layers
+      const depth = idx % 3 === 0 ? 1 : idx % 3 === 1 ? 0.65 : 0.36; // 3 depth layers
       return {
         x: Math.random() * w,
         y: Math.random() * h,
-        vx: (Math.random() - 0.5) * (0.22 + depth * 0.28),
-        vy: -(0.12 + Math.random() * 0.34) * (0.5 + depth * 0.7),
-        r: 0.9 + depth * (1.2 + Math.random() * 1.9),
-        baseAlpha: 0.14 + depth * 0.38,
+        vx: (Math.random() - 0.5) * (0.24 + depth * 0.3),
+        vy: -(0.18 + Math.random() * 0.4) * (0.55 + depth * 0.72),
+        r: 1.1 + depth * (1.4 + Math.random() * 2.2),
+        baseAlpha: 0.24 + depth * 0.44,
         phase: Math.random() * Math.PI * 2,
-        twinkleSpeed: 0.012 + Math.random() * 0.022,
+        twinkleSpeed: 0.014 + Math.random() * 0.025,
         depth,
-        isBokeh: idx % 7 === 0,
+        isBokeh: idx % 6 === 0,
       };
     });
 
     const rgb = theme === 'dark' ? palette.particleRgbDark : palette.particleRgbLight;
 
-    const draw = () => {
+    // Pre-render soft bokeh glow sprite once onto a tiny offscreen canvas (10x faster on Android GPU)
+    const bokehSprite = document.createElement('canvas');
+    bokehSprite.width = 48;
+    bokehSprite.height = 48;
+    const bCtx = bokehSprite.getContext('2d');
+    if (bCtx) {
+      const grad = bCtx.createRadialGradient(24, 24, 0, 24, 24, 24);
+      grad.addColorStop(0, `rgba(${rgb}, 0.85)`);
+      grad.addColorStop(0.45, `rgba(${rgb}, 0.28)`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      bCtx.fillStyle = grad;
+      bCtx.fillRect(0, 0, 48, 48);
+    }
+
+    let lastTs = performance.now();
+
+    const draw = (now: number) => {
       rafId = requestAnimationFrame(draw);
+      if (pausedRef.current || document.hidden) {
+        lastTs = now;
+        return;
+      }
+      // Delta-time normalized to 60Hz baseline so 120Hz/144Hz screens render true 120fps at identical physical speed
+      const dt = Math.min(2.2, Math.max(0.25, (now - lastTs) / 16.6667));
+      lastTs = now;
+
       ctx.clearRect(0, 0, w, h);
 
-      curPx += (targetPx - curPx) * 0.05;
-      curPy += (targetPy - curPy) * 0.05;
+      const lerp = 1 - Math.pow(0.95, dt);
+      curPx += (targetPx - curPx) * lerp;
+      curPy += (targetPy - curPy) * lerp;
 
       // Update & render particles
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
-        p.phase += p.twinkleSpeed;
-        p.x += p.vx + Math.sin(p.phase * 0.7) * 0.12;
-        p.y += p.vy;
+        p.phase += p.twinkleSpeed * dt;
+        p.x += (p.vx + Math.sin(p.phase * 0.7) * 0.12) * dt;
+        p.y += p.vy * dt;
 
         if (p.y < -24) {
           p.y = h + 24;
@@ -158,19 +190,14 @@ export function OvercastAtmosphere({
 
         if (p.isBokeh) {
           const glowR = p.r * 3.8;
-          const grad = ctx.createRadialGradient(drawX, drawY, 0, drawX, drawY, glowR);
-          grad.addColorStop(0, `rgba(${rgb}, ${alpha * 0.85})`);
-          grad.addColorStop(0.45, `rgba(${rgb}, ${alpha * 0.28})`);
-          grad.addColorStop(1, `rgba(${rgb}, 0)`);
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(drawX, drawY, glowR, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.globalAlpha = Math.min(1, alpha);
+          ctx.drawImage(bokehSprite, drawX - glowR, drawY - glowR, glowR * 2, glowR * 2);
+          ctx.globalAlpha = 1;
         } else {
           ctx.fillStyle =
             theme === 'dark'
-              ? `rgba(255, 250, 242, ${alpha})`
-              : `rgba(${rgb}, ${alpha * 0.75})`;
+              ? `rgba(255, 250, 242, ${alpha.toFixed(3)})`
+              : `rgba(${rgb}, ${(alpha * 0.75).toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(drawX, drawY, p.r, 0, Math.PI * 2);
           ctx.fill();
@@ -202,10 +229,11 @@ export function OvercastAtmosphere({
       }
     };
 
-    draw();
+    rafId = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onMove);
     };
   }, [mood, theme, palette.particleRgbDark, palette.particleRgbLight]);
@@ -213,12 +241,12 @@ export function OvercastAtmosphere({
   return (
     <div
       aria-hidden="true"
-      className="fixed inset-0 -z-10 overflow-hidden pointer-events-none select-none transition-all duration-700"
+      className="fixed inset-0 z-0 overflow-hidden pointer-events-none select-none transition-all duration-700"
       style={{
         background: theme === 'dark' ? palette.darkBg : palette.lightBg,
       }}
     >
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
+      <canvas ref={canvasRef} className="absolute inset-0 block w-full h-full" />
     </div>
   );
 }

@@ -3,15 +3,28 @@ import cors from 'cors';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CryptoKlineSource, StockKlineSource } from '../src/types/market.ts';
+import type {
+  CryptoKlineSource,
+  LLMConfig,
+  NewsAIConfig,
+  StockKlineSource,
+} from '../src/types/market.ts';
+import { DEFAULT_NEWS_AI_CONFIG } from '../src/types/market.ts';
 import {
   getAllMarkets,
   getAssetKlines,
   getCCXTExchangeQuotes,
   getLiveCryptoOrderBook,
+  getMarketsWithExtras,
+  resolveAssetBySymbol,
+  searchMarketAssets,
 } from './marketData.ts';
 import { buildMicrostructure, computeAIQuantAdvice } from './quantEngine.ts';
-import { buildLocalQuantChatReply, getWatchlistNews } from './newsEngine.ts';
+import {
+  buildLocalQuantChatReply,
+  getWatchlistNews,
+  parseLocalNewsConfigCommand,
+} from './newsEngine.ts';
 import { getSecIntelForStock } from './secEdgar.ts';
 import { runStrategyBacktest } from './backtestEngine.ts';
 
@@ -38,9 +51,27 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-app.get('/api/markets', async (_req, res) => {
+app.get('/api/search', async (req, res) => {
   try {
-    const markets = await getAllMarkets();
+    const q = String(req.query.q ?? '').trim();
+    if (!q) {
+      res.json({ results: [] });
+      return;
+    }
+    const results = await searchMarketAssets(q);
+    res.json({ results });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+app.get('/api/markets', async (req, res) => {
+  try {
+    const extraSymbols = String(req.query.symbols ?? '')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+    const markets = await getMarketsWithExtras(extraSymbols);
     res.json({ markets, updatedAt: new Date().toISOString() });
   } catch (err) {
     res.status(500).json({ error: String(err) });
@@ -53,10 +84,7 @@ app.get('/api/asset/:symbol/klines', async (req, res) => {
     const interval = String(req.query.interval ?? '1h');
     const cryptoSource = req.query.cryptoSource as CryptoKlineSource | undefined;
     const stockSource = req.query.stockSource as StockKlineSource | undefined;
-    const markets = await getAllMarkets();
-    const asset = markets.find(
-      (m) => m.symbol === symbol || m.displaySymbol === symbol
-    );
+    const asset = await resolveAssetBySymbol(symbol);
     if (!asset) {
       res.status(404).json({ error: 'Asset not found' });
       return;
@@ -77,10 +105,7 @@ app.get('/api/asset/:symbol/detail', async (req, res) => {
     const interval = String(req.query.interval ?? '1h');
     const cryptoSource = req.query.cryptoSource as CryptoKlineSource | undefined;
     const stockSource = req.query.stockSource as StockKlineSource | undefined;
-    const markets = await getAllMarkets();
-    const asset = markets.find(
-      (m) => m.symbol === symbol || m.displaySymbol === symbol
-    );
+    const asset = await resolveAssetBySymbol(symbol);
     if (!asset) {
       res.status(404).json({ error: 'Asset not found' });
       return;
@@ -126,10 +151,7 @@ app.post('/api/asset/:symbol/ai-synthesize', async (req, res) => {
       model?: string;
     };
 
-    const markets = await getAllMarkets();
-    const asset = markets.find(
-      (m) => m.symbol === symbol || m.displaySymbol === symbol
-    );
+    const asset = await resolveAssetBySymbol(symbol);
     if (!asset) {
       res.status(404).json({ error: 'Asset not found' });
       return;
@@ -244,55 +266,86 @@ app.get('/api/fx-rates', async (_req, res) => {
   }
 });
 
-// Watchlist News & AI Verdict endpoint
+// Watchlist News & AI Verdict endpoint (POST supports BYOK LLM evaluation + custom NewsAIConfig)
+async function handleWatchlistNews(
+  rawSymbols: string[],
+  newsConfig?: Partial<NewsAIConfig>,
+  llmConfig?: LLMConfig
+) {
+  const markets = await getMarketsWithExtras(rawSymbols);
+  const targetAssets =
+    rawSymbols.length > 0
+      ? markets.filter(
+          (m) =>
+            rawSymbols.includes(m.symbol) ||
+            rawSymbols.includes(m.displaySymbol)
+        )
+      : markets.slice(0, 5);
+
+  const targetPool = targetAssets.length > 0 ? targetAssets : markets.slice(0, 4);
+  const stockPool = targetPool.filter((a) => a.category === 'stock').slice(0, 5);
+
+  const [newsRes, secList] = await Promise.all([
+    getWatchlistNews(targetPool, { newsConfig, llmConfig }),
+    Promise.all(stockPool.map((s) => getSecIntelForStock(s))),
+  ]);
+
+  const items = newsRes.items;
+  const secFilings = secList
+    .filter((x): x is NonNullable<typeof x> => Boolean(x))
+    .flatMap((x) => x.filings)
+    .sort((a, b) => b.filingDate.localeCompare(a.filingDate));
+
+  const avgScore =
+    items.length > 0
+      ? Math.round(
+          items.reduce((sum, n) => sum + n.aiVerdict.score, 0) / items.length
+        )
+      : 0;
+
+  return {
+    items,
+    secFilings,
+    usedCustomAI: newsRes.usedCustomAI,
+    aiSummaryNote: newsRes.aiSummaryNote,
+    aiWarning: newsRes.aiWarning,
+    summary: {
+      total: items.length,
+      filteredOutCount: newsRes.filteredOutCount,
+      secCount: secFilings.length,
+      bullCount: items.filter((n) => n.aiVerdict.score >= 15).length,
+      bearCount: items.filter((n) => n.aiVerdict.score <= -15).length,
+      avgScore,
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 app.get('/api/news', async (req, res) => {
   try {
     const rawSymbols = String(req.query.symbols ?? '')
       .split(',')
       .map((s) => s.trim().toUpperCase())
       .filter(Boolean);
-    const markets = await getAllMarkets();
-    const targetAssets =
-      rawSymbols.length > 0
-        ? markets.filter(
-            (m) =>
-              rawSymbols.includes(m.symbol) ||
-              rawSymbols.includes(m.displaySymbol)
-          )
-        : markets.slice(0, 5);
+    const data = await handleWatchlistNews(rawSymbols);
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
 
-    const targetPool = targetAssets.length > 0 ? targetAssets : markets.slice(0, 4);
-    const stockPool = targetPool.filter((a) => a.category === 'stock').slice(0, 5);
-
-    const [items, secList] = await Promise.all([
-      getWatchlistNews(targetPool),
-      Promise.all(stockPool.map((s) => getSecIntelForStock(s))),
-    ]);
-
-    const secFilings = secList
-      .filter((x): x is NonNullable<typeof x> => Boolean(x))
-      .flatMap((x) => x.filings)
-      .sort((a, b) => b.filingDate.localeCompare(a.filingDate));
-
-    const avgScore =
-      items.length > 0
-        ? Math.round(
-            items.reduce((sum, n) => sum + n.aiVerdict.score, 0) / items.length
-          )
-        : 0;
-
-    res.json({
-      items,
-      secFilings,
-      summary: {
-        total: items.length,
-        secCount: secFilings.length,
-        bullCount: items.filter((n) => n.aiVerdict.score >= 16).length,
-        bearCount: items.filter((n) => n.aiVerdict.score <= -16).length,
-        avgScore,
-      },
-      updatedAt: new Date().toISOString(),
-    });
+app.post('/api/news', async (req, res) => {
+  try {
+    const { symbols, newsConfig, llmConfig } = req.body as {
+      symbols?: string[];
+      newsConfig?: Partial<NewsAIConfig>;
+      llmConfig?: LLMConfig;
+    };
+    const rawSymbols = Array.isArray(symbols)
+      ? symbols.map((s) => String(s).trim().toUpperCase()).filter(Boolean)
+      : [];
+    const data = await handleWatchlistNews(rawSymbols, newsConfig, llmConfig);
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: String(err) });
   }
@@ -307,10 +360,8 @@ app.post('/api/backtest', async (req, res) => {
       interval?: string;
       initialCapital?: number;
     };
-    const markets = await getAllMarkets();
     const sym = String(symbol ?? 'NVDA').toUpperCase();
-    const asset =
-      markets.find((m) => m.symbol === sym || m.displaySymbol === sym) ?? markets[0];
+    const asset = (await resolveAssetBySymbol(sym)) ?? (await getAllMarkets())[0];
     const { candles } = await getAssetKlines(asset, interval);
     const result = runStrategyBacktest(
       asset,
@@ -324,13 +375,20 @@ app.post('/api/backtest', async (req, res) => {
   }
 });
 
-// Investment AI Chat endpoint (supports user's own OpenAI-compatible API key + live market context)
+// Investment AI Chat endpoint (supports user's own OpenAI-compatible API key + cross-tab News curation control)
 app.post('/api/ai/chat', async (req, res) => {
   try {
-    const { messages, watchlist, llmConfig, mode = 'standard' } = req.body as {
+    const {
+      messages,
+      watchlist,
+      llmConfig,
+      newsConfig,
+      mode = 'standard',
+    } = req.body as {
       messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
       watchlist?: string[];
       mode?: 'standard' | 'janestreet' | 'debate' | 'risk' | 'backtest';
+      newsConfig?: Partial<NewsAIConfig>;
       llmConfig?: {
         enabled?: boolean;
         baseUrl?: string;
@@ -339,12 +397,17 @@ app.post('/api/ai/chat', async (req, res) => {
       };
     };
 
+    const currentNewsCfg: NewsAIConfig = {
+      ...DEFAULT_NEWS_AI_CONFIG,
+      ...(newsConfig ?? {}),
+    };
+
     const history = Array.isArray(messages) ? messages.slice(-14) : [];
     const lastUserMsg =
       [...history].reverse().find((m) => m.role === 'user')?.content ??
       '分析我的自选投资标的';
 
-    const markets = await getAllMarkets();
+    const markets = await getMarketsWithExtras(watchlist ?? []);
     const wlSet = new Set((watchlist ?? []).map((s) => s.toUpperCase()));
     const watchlistAssets =
       wlSet.size > 0
@@ -397,6 +460,19 @@ app.post('/api/ai/chat', async (req, res) => {
 以下是用户当前自选标的的实时行情快照：
 ${marketSnapshot}
 
+【跨板块权限 — 你拥有直接修改 App「消息面」新闻筛选与评判规则的权限】：
+当前消息面配置：${JSON.stringify({
+        systemPrompt: currentNewsCfg.systemPrompt,
+        minRelevance: currentNewsCfg.minRelevance,
+        onlyHighImpact: currentNewsCfg.onlyHighImpact,
+        blockedKeywords: currentNewsCfg.blockedKeywords,
+        focusTopics: currentNewsCfg.focusTopics,
+        focusSymbols: currentNewsCfg.focusSymbols,
+      })}
+当用户要求你修改消息面提示词、过滤/屏蔽某类新闻、提高或放宽相关度门槛、只看某些主题或标的时，请在你的中文回复末尾附加一段严格 JSON 控制块（仅包含需修改的字段）：
+<news_config_patch>{"systemPrompt":"...","minRelevance":75,"onlyHighImpact":true,"blockedKeywords":["..."],"focusTopics":["..."],"focusSymbols":["..."],"lastActionNote":"一句话说明已同步修改了什么"}</news_config_patch>
+如果用户只是普通投资咨询、没有要求修改消息面，请不要输出 <news_config_patch> 标签。
+
 ${modeInstructions[mode] ?? modeInstructions.standard}`;
 
       const endpoint = `${llmConfig.baseUrl.replace(/\/+$/, '')}/chat/completions`;
@@ -411,7 +487,7 @@ ${modeInstructions[mode] ?? modeInstructions.standard}`;
             model: llmConfig.model || 'gpt-4o-mini',
             messages: [{ role: 'system', content: systemPrompt }, ...history],
             temperature: 0.45,
-            max_tokens: 900,
+            max_tokens: 1000,
           }),
         });
 
@@ -419,34 +495,68 @@ ${modeInstructions[mode] ?? modeInstructions.standard}`;
           const json = (await llmRes.json()) as {
             choices?: Array<{ message?: { content?: string } }>;
           };
-          const reply = json?.choices?.[0]?.message?.content?.trim();
+          let reply = json?.choices?.[0]?.message?.content?.trim();
           if (reply) {
+            let newsAction: { patch: Partial<NewsAIConfig>; summary: string } | undefined;
+            const patchMatch = reply.match(/<news_config_patch>([\s\S]*?)<\/news_config_patch>/i);
+            if (patchMatch?.[1]) {
+              reply = reply.replace(patchMatch[0], '').trim();
+              try {
+                const parsedPatch = JSON.parse(patchMatch[1].trim()) as Partial<NewsAIConfig>;
+                newsAction = {
+                  patch: { ...parsedPatch, lastUpdatedBy: 'ai' },
+                  summary: parsedPatch.lastActionNote ?? 'AI 已自动更新消息面筛选规则与提示词',
+                };
+              } catch {
+                // ignore malformed patch
+              }
+            }
             res.json({
               reply,
               provider: `${llmConfig.model || 'Custom LLM'}`,
               isCustomLLM: true,
+              newsAction,
             });
             return;
           }
         } else {
           const errText = await llmRes.text().catch(() => '');
+          const localNewsCmd = parseLocalNewsConfigCommand(lastUserMsg, markets, currentNewsCfg);
           res.json({
-            reply: buildLocalQuantChatReply(lastUserMsg, watchlistAssets, markets, mode),
+            reply: localNewsCmd
+              ? `✅ 已按你的要求更新「消息面」筛选规则：${localNewsCmd.summary}。`
+              : buildLocalQuantChatReply(lastUserMsg, watchlistAssets, markets, mode),
             provider: 'Lumina 本地量化 AI（外部 API 回退）',
             isCustomLLM: false,
+            newsAction: localNewsCmd ?? undefined,
             warning: `外部 AI API 返回 HTTP ${llmRes.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`,
           });
           return;
         }
       } catch (fetchErr) {
+        const localNewsCmd = parseLocalNewsConfigCommand(lastUserMsg, markets, currentNewsCfg);
         res.json({
-          reply: buildLocalQuantChatReply(lastUserMsg, watchlistAssets, markets, mode),
+          reply: localNewsCmd
+            ? `✅ 已按你的要求更新「消息面」筛选规则：${localNewsCmd.summary}。`
+            : buildLocalQuantChatReply(lastUserMsg, watchlistAssets, markets, mode),
           provider: 'Lumina 本地量化 AI（外部 API 回退）',
           isCustomLLM: false,
+          newsAction: localNewsCmd ?? undefined,
           warning: `无法连接自定义 AI API (${String(fetchErr)})`,
         });
         return;
       }
+    }
+
+    const localNewsCmd = parseLocalNewsConfigCommand(lastUserMsg, markets, currentNewsCfg);
+    if (localNewsCmd) {
+      res.json({
+        reply: `✅ 已为你同步更新「消息面」筛选规则与任务提示词：\n• ${localNewsCmd.summary}\n\n消息面已自动刷新生效；绑定你的 AI API Key 后，你的 AI 将按这套规则亲自过滤并评判每一条新闻。`,
+        provider: 'Lumina 消息面协作引擎',
+        isCustomLLM: false,
+        newsAction: localNewsCmd,
+      });
+      return;
     }
 
     const modeLabels: Record<string, string> = {

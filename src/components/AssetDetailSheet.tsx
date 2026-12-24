@@ -55,17 +55,13 @@ import {
   IOS_SOFT_SPRING,
   IOS_SPRING,
   LiquidSegment,
-  SHEET_SPRING,
 } from './LiquidGlass';
+import type { OriginRect } from './OvercastHome';
 import { LiquidPopover, QuantTermTooltip } from './LiquidFloating';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { BacktestRiskPanel } from './BacktestRiskPanel';
+import { LightweightCandleChart } from './charts/LightweightCandleChart';
 
-const LightweightCandleChart = lazy(() =>
-  import('./charts/LightweightCandleChart').then((m) => ({
-    default: m.LightweightCandleChart,
-  }))
-);
 const KLineIndicatorChart = lazy(() =>
   import('./charts/KLineIndicatorChart').then((m) => ({
     default: m.KLineIndicatorChart,
@@ -109,6 +105,7 @@ function ChartFallback() {
 interface Props {
   asset: AssetSummary | null;
   open: boolean;
+  originRect?: OriginRect | null;
   theme: 'dark' | 'light';
   currency?: CurrencyCode;
   fxRates?: Record<CurrencyCode, number>;
@@ -145,6 +142,7 @@ const INTERVAL_OPTIONS: Array<{ id: KlineInterval; label: string }> = [
 export function AssetDetailSheet({
   asset,
   open,
+  originRect,
   theme,
   currency = 'USD',
   fxRates = DEFAULT_FX_RATES,
@@ -275,6 +273,29 @@ export function AssetDetailSheet({
     return Math.min(96, Math.max(4, ((asset.price - low) / (high - low)) * 100));
   })();
 
+  // Compute silky card-to-fullscreen zoom morph coordinates from the tapped card box
+  const zoomOrigin = (() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    if (!originRect) {
+      return { dx: 0, dy: Math.round(vh * 0.14), scale: 0.78 };
+    }
+    const targetW = Math.min(vw, 820);
+    const targetH = vh * 0.92;
+    const targetCx = vw / 2;
+    const targetCy = vh - targetH / 2;
+    const srcCx = originRect.left + originRect.width / 2;
+    const srcCy = originRect.top + originRect.height / 2;
+    const scaleX = originRect.width / Math.max(1, targetW);
+    const scaleY = originRect.height / Math.max(1, targetH);
+    const scale = Math.max(0.18, Math.min(0.72, (scaleX + scaleY) * 0.55));
+    return {
+      dx: Math.round(srcCx - targetCx),
+      dy: Math.round(srcCy - targetCy),
+      scale: Number(scale.toFixed(3)),
+    };
+  })();
+
   return (
     <AnimatePresence>
       {open && asset && (
@@ -283,23 +304,45 @@ export function AssetDetailSheet({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.22 }}
+          transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
           onClick={onClose}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-5"
           style={{
-            background: theme === 'dark' ? 'rgba(0,0,0,0.68)' : 'rgba(18,22,34,0.36)',
-            backdropFilter: 'blur(12px)',
-            WebkitBackdropFilter: 'blur(12px)',
+            background: theme === 'dark' ? 'rgba(3,6,12,0.72)' : 'rgba(18,22,34,0.42)',
+            willChange: 'opacity',
           }}
         >
           <motion.div
             key="overcast-card-sheet"
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={SHEET_SPRING}
+            initial={{
+              x: zoomOrigin.dx,
+              y: zoomOrigin.dy,
+              scale: zoomOrigin.scale,
+              opacity: 0.25,
+            }}
+            animate={{
+              x: 0,
+              y: 0,
+              scale: 1,
+              opacity: 1,
+              transition: {
+                duration: 0.34,
+                ease: [0.22, 1, 0.36, 1],
+              },
+            }}
+            exit={{
+              x: zoomOrigin.dx,
+              y: zoomOrigin.dy,
+              scale: Math.max(0.16, zoomOrigin.scale * 0.92),
+              opacity: 0,
+              transition: {
+                duration: 0.26,
+                ease: [0.32, 0.72, 0, 1],
+              },
+            }}
             onClick={(e) => e.stopPropagation()}
-            className="liquid-glass-sheet liquid-rim-glint relative flex w-full max-w-[820px] max-h-[94vh] flex-col overflow-hidden rounded-t-[36px] sm:rounded-[36px]"
+            style={{ willChange: 'transform, opacity' }}
+            className="liquid-glass-sheet liquid-rim-glint relative flex w-full max-w-[820px] max-h-[92dvh] flex-col overflow-hidden rounded-t-[30px] sm:rounded-[34px]"
           >
             {/* iOS Overcast Top Grabber Bar (drag down to dismiss) */}
             <motion.div
@@ -622,17 +665,15 @@ export function AssetDetailSheet({
                           </div>
                         )}
                         <ChartErrorBoundary label="K 线图">
-                          <Suspense fallback={<ChartFallback />}>
-                            <LightweightCandleChart
-                              candles={detail.candles}
-                              aiAdvice={aiAdvice}
-                              theme={theme}
-                              showAILevels={showAILevels}
-                              sourceLabel={detail.klineSourceLabel}
-                              fxRate={curRate}
-                              currencySymbol={curMeta.symbol}
-                            />
-                          </Suspense>
+                          <LightweightCandleChart
+                            candles={detail.candles}
+                            aiAdvice={aiAdvice}
+                            theme={theme}
+                            showAILevels={showAILevels}
+                            sourceLabel={detail.klineSourceLabel}
+                            fxRate={curRate}
+                            currencySymbol={curMeta.symbol}
+                          />
                         </ChartErrorBoundary>
                       </div>
 

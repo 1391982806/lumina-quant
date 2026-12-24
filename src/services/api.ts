@@ -7,6 +7,7 @@ import type {
   CryptoKlineSource,
   KlineSourceConfig,
   LLMConfig,
+  NewsAIConfig,
   StockKlineSource,
 } from '../types/market';
 
@@ -138,11 +139,40 @@ export async function testApiConnection(customBase?: string): Promise<{
   }
 }
 
-export async function fetchMarkets(): Promise<{
+export interface SearchMarketResult {
+  symbol: string;
+  displaySymbol: string;
+  zhName: string;
+  name: string;
+  category: 'stock' | 'crypto';
+  sector: string;
+  price?: number;
+  changePercent24h?: number;
+  source: string;
+}
+
+export async function searchMarketAssets(
+  query: string
+): Promise<SearchMarketResult[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const res = await fetch(apiUrl(`/api/search?q=${encodeURIComponent(q)}`));
+  if (!res.ok) throw new Error(`Search failed (${res.status})`);
+  const json = (await res.json()) as { results?: SearchMarketResult[] };
+  return json.results ?? [];
+}
+
+export async function fetchMarkets(
+  extraSymbols?: string[]
+): Promise<{
   markets: AssetSummary[];
   updatedAt: string;
 }> {
-  const res = await fetch(apiUrl('/api/markets'));
+  const qs =
+    extraSymbols && extraSymbols.length > 0
+      ? `?symbols=${encodeURIComponent(extraSymbols.join(','))}`
+      : '';
+  const res = await fetch(apiUrl(`/api/markets${qs}`));
   if (!res.ok) throw new Error(`Failed to fetch markets (${res.status})`);
   return (await res.json()) as { markets: AssetSummary[]; updatedAt: string };
 }
@@ -196,22 +226,42 @@ export interface WatchlistNewsItem {
   category: 'stock' | 'crypto';
   title: string;
   source: string;
+  sourceTier: 'S' | 'A' | 'B';
   publishedAt: string;
   url: string;
+  relevanceScore: number;
+  eventType:
+    | '财报/指引'
+    | '机构/评级'
+    | 'ETF/资金流'
+    | '监管/宏观'
+    | '链上/生态'
+    | '产品/合作'
+    | '市场动态';
+  corroborationCount: number;
+  evaluatedBy: string;
+  isCustomAIEvaluated: boolean;
   aiVerdict: {
     sentiment: 'STRONG_BULL' | 'BULL' | 'NEUTRAL' | 'BEAR' | 'STRONG_BEAR';
     label: string;
     score: number;
     horizon: '短线催化' | '中线逻辑' | '情绪扰动';
+    pricedInHint: string;
+    background?: string;
     analysis: string;
+    communityView?: string;
   };
 }
 
 export interface WatchlistNewsPayload {
   items: WatchlistNewsItem[];
   secFilings?: SecFilingItem[];
+  usedCustomAI?: boolean;
+  aiSummaryNote?: string;
+  aiWarning?: string;
   summary: {
     total: number;
+    filteredOutCount?: number;
     secCount?: number;
     bullCount: number;
     bearCount: number;
@@ -237,10 +287,15 @@ export async function fetchFxRates(): Promise<{
 }
 
 export async function fetchWatchlistNews(
-  symbols: string[]
+  symbols: string[],
+  newsConfig?: NewsAIConfig,
+  llmConfig?: LLMConfig
 ): Promise<WatchlistNewsPayload> {
-  const qs = symbols.length > 0 ? `?symbols=${encodeURIComponent(symbols.join(','))}` : '';
-  const res = await fetch(apiUrl(`/api/news${qs}`));
+  const res = await fetch(apiUrl('/api/news'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbols, newsConfig, llmConfig }),
+  });
   if (!res.ok) throw new Error(`Failed to fetch news (${res.status})`);
   return (await res.json()) as WatchlistNewsPayload;
 }
@@ -303,17 +358,22 @@ export async function sendInvestmentChat(
   messages: Array<{ role: 'user' | 'assistant'; content: string }>,
   watchlist: string[],
   llmConfig: LLMConfig,
-  mode: AIChatMode = 'standard'
+  mode: AIChatMode = 'standard',
+  newsConfig?: NewsAIConfig
 ): Promise<{
   reply: string;
   provider: string;
   isCustomLLM: boolean;
   warning?: string;
+  newsAction?: {
+    patch: Partial<NewsAIConfig>;
+    summary: string;
+  };
 }> {
   const res = await fetch(apiUrl('/api/ai/chat'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, watchlist, llmConfig, mode }),
+    body: JSON.stringify({ messages, watchlist, llmConfig, mode, newsConfig }),
   });
   if (!res.ok) throw new Error(`Chat failed (${res.status})`);
   return (await res.json()) as {
@@ -321,6 +381,10 @@ export async function sendInvestmentChat(
     provider: string;
     isCustomLLM: boolean;
     warning?: string;
+    newsAction?: {
+      patch: Partial<NewsAIConfig>;
+      summary: string;
+    };
   };
 }
 

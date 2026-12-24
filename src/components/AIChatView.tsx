@@ -10,6 +10,7 @@ import {
   FlaskConical,
   HelpCircle,
   KeyRound,
+  Newspaper,
   Scale,
   Send,
   ShieldAlert,
@@ -17,7 +18,7 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
-import type { AIChatMode, AssetSummary, LLMConfig } from '../types/market';
+import type { AIChatMode, AssetSummary, LLMConfig, NewsAIConfig } from '../types/market';
 import { sendInvestmentChat } from '../services/api';
 import { IOS_SOFT_SPRING, IOS_SPRING } from './LiquidGlass';
 
@@ -27,13 +28,17 @@ interface ChatMessage {
   content: string;
   provider?: string;
   warning?: string;
+  newsActionSummary?: string;
 }
 
 interface Props {
   assets: AssetSummary[];
   watchlist: string[];
   llmConfig: LLMConfig;
+  newsAIConfig: NewsAIConfig;
   onUpdateLLM: (next: LLMConfig) => void;
+  onUpdateNewsAIConfig: (patch: Partial<NewsAIConfig>) => void;
+  onNavigateNews: () => void;
 }
 
 const PRESETS = [
@@ -99,9 +104,9 @@ const SKILL_MODES: Array<{
 
 const QUICK_PROMPTS_BY_MODE: Record<AIChatMode, string[]> = {
   standard: [
+    '把消息面改成只看财报和 ETF 资金流，屏蔽价格预测水文',
     '分析我自选标的中多空胜率最高的机会',
-    '对比 NVDA 和 BTC 当前的盈亏比与风控点',
-    '帮我规划 1 万美元的美股与加密货币仓位配比',
+    '修改消息面提示词：评判新闻时重点排查利好兑现与做空风险',
   ],
   janestreet: [
     '我想现在重仓买入 NVDA，请像 Jane Street 交易员一样质疑我',
@@ -136,7 +141,10 @@ export function AIChatView({
   assets,
   watchlist,
   llmConfig,
+  newsAIConfig,
   onUpdateLLM,
+  onUpdateNewsAIConfig,
+  onNavigateNews,
 }: Props) {
   const [configOpen, setConfigOpen] = useState(!llmConfig.apiKey);
   const [chatMode, setChatMode] = useState<AIChatMode>('standard');
@@ -199,7 +207,19 @@ export function AIChatView({
       const apiMsgs = nextHistory
         .filter((m) => m.id !== 'welcome')
         .map((m) => ({ role: m.role, content: m.content }));
-      const res = await sendInvestmentChat(apiMsgs, watchlist, llmConfig, chatMode);
+      const res = await sendInvestmentChat(
+        apiMsgs,
+        watchlist,
+        llmConfig,
+        chatMode,
+        newsAIConfig
+      );
+      if (res.newsAction?.patch) {
+        onUpdateNewsAIConfig({
+          ...res.newsAction.patch,
+          lastActionNote: res.newsAction.summary,
+        });
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -208,6 +228,7 @@ export function AIChatView({
           content: res.reply,
           provider: res.provider,
           warning: res.warning,
+          newsActionSummary: res.newsAction?.summary,
         },
       ]);
     } catch {
@@ -468,6 +489,24 @@ export function AIChatView({
                   </div>
                 )}
                 <div>{msg.content}</div>
+                {msg.newsActionSummary && !isUser && (
+                  <button
+                    type="button"
+                    onClick={onNavigateNews}
+                    className="mt-2.5 flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                    style={{
+                      background: 'rgba(110, 231, 168, 0.14)',
+                      border: '1px solid rgba(110, 231, 168, 0.35)',
+                      color: '#6EE7A8',
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <Newspaper className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">已同步更新消息面：{msg.newsActionSummary}</span>
+                    </span>
+                    <span className="shrink-0 underline">查看 →</span>
+                  </button>
+                )}
                 {msg.provider && !isUser && (
                   <div
                     className="mt-2 text-[10px]"

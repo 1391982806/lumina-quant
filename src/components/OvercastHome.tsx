@@ -21,9 +21,8 @@ import {
   Activity,
   CandlestickChart,
   Check,
-  Compass,
   GripHorizontal,
-  Layers,
+  Loader2,
   Plus,
   Search,
   TrendingDown,
@@ -31,7 +30,11 @@ import {
   X,
 } from 'lucide-react';
 import type { AssetSummary, CandlePoint, KlineSourceConfig } from '../types/market';
-import { fetchAssetKlines } from '../services/api';
+import {
+  fetchAssetKlines,
+  searchMarketAssets,
+  type SearchMarketResult,
+} from '../services/api';
 import { formatPct } from '../utils/format';
 import {
   CURRENCIES,
@@ -46,7 +49,14 @@ import { getMoodFromChange, MOOD_PALETTES, type MarketSkyMood } from './Overcast
 import { LiveBlurredChart } from './LiveBlurredChart';
 import { Sparkline } from './Sparkline';
 
-export type OvercastViewTab = 'all' | 'stock' | 'crypto' | '3d' | 'stack';
+export type OvercastViewTab = 'all' | 'stock' | 'crypto';
+
+export interface OriginRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 
 interface Props {
   assets: AssetSummary[];
@@ -62,9 +72,10 @@ interface Props {
   onSelectTab: (tab: OvercastViewTab) => void;
   onChangeCurrency: (code: CurrencyCode) => void;
   onToggleWatchlist: (symbol: string) => void;
+  onAddSearchSymbol: (symbol: string, displayLabel?: string) => Promise<void> | void;
   onReorderWatchlist: (nextOrder: string[]) => void;
   onFocusHero: (asset: AssetSummary) => void;
-  onOpenDetail: (asset: AssetSummary) => void;
+  onOpenDetail: (asset: AssetSummary, originRect?: OriginRect) => void;
 }
 
 interface SortablePillProps {
@@ -79,7 +90,7 @@ interface SortablePillProps {
   onPressStart: (x: number, y: number) => void;
   onPressMove: (x: number, y: number) => void;
   onPressEnd: () => void;
-  onCardClick: () => void;
+  onCardClick: (el: HTMLElement) => void;
 }
 
 function SortableWatchlistPill({
@@ -155,6 +166,7 @@ function SortableWatchlistPill({
               transition={IOS_SPRING}
               whileTap={{ scale: 0.82 }}
               onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 onDelete(item.symbol);
@@ -181,11 +193,12 @@ function SortableWatchlistPill({
           onPointerLeave={onPressEnd}
           onPointerCancel={onPressEnd}
           onContextMenu={(e) => e.preventDefault()}
-          onClick={onCardClick}
+          onClick={(e) => onCardClick(e.currentTarget)}
           className={`overcast-pill-card w-[86px] h-[152px] rounded-[30px] flex flex-col items-center justify-between py-4 px-2.5 select-none ${
             editMode ? 'cursor-grab active:cursor-grabbing touch-none' : 'cursor-pointer'
           }`}
           style={{
+            transform: isDragging ? 'scale(1.07)' : undefined,
             borderColor:
               isDragging
                 ? '#F2D492'
@@ -193,7 +206,7 @@ function SortableWatchlistPill({
                   ? itemAccent
                   : undefined,
             boxShadow: isDragging
-              ? '0 20px 38px -10px rgba(0,0,0,0.8), 0 0 0 1.5px #F2D492'
+              ? '0 22px 42px -10px rgba(0,0,0,0.85), 0 0 0 2px #F2D492'
               : isHero && !editMode
                 ? `0 0 0 1px ${itemAccent}, 0 14px 30px -10px rgba(0,0,0,0.65)`
                 : undefined,
@@ -285,6 +298,7 @@ export function OvercastHome({
   onSelectTab,
   onChangeCurrency,
   onToggleWatchlist,
+  onAddSearchSymbol,
   onReorderWatchlist,
   onFocusHero,
   onOpenDetail,
@@ -293,6 +307,9 @@ export function OvercastHome({
   const [editMode, setEditMode] = useState(false);
   const [addSearchOpen, setAddSearchOpen] = useState(false);
   const [addSearchQuery, setAddSearchQuery] = useState('');
+  const [remoteSearchResults, setRemoteSearchResults] = useState<SearchMarketResult[]>([]);
+  const [remoteSearching, setRemoteSearching] = useState(false);
+  const [addingSym, setAddingSym] = useState<string | null>(null);
   const [currencyMenuOpen, setCurrencyMenuOpen] = useState(false);
   const [heroCandlesMap, setHeroCandlesMap] = useState<Record<string, CandlePoint[]>>({});
 
@@ -332,8 +349,8 @@ export function OvercastHome({
   const palette = MOOD_PALETTES[heroMood];
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 70, tolerance: 6 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 0, tolerance: 5 } })
   );
 
   // Preserve the exact user-dragged watchlist order
@@ -353,19 +370,70 @@ export function OvercastHome({
     onReorderWatchlist(arrayMove(watchlist, oldIndex, newIndex));
   };
 
-  // Search-only results for adding to Watchlist (never shows unsolicited suggestions when empty!)
-  const addSearchResults = useMemo(() => {
+  // Debounced full-market live search (Binance 400+ USDT pairs + Yahoo Finance US Stocks/ETFs)
+  useEffect(() => {
+    const q = addSearchQuery.trim();
+    if (!addSearchOpen || !q) {
+      setRemoteSearchResults([]);
+      setRemoteSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setRemoteSearching(true);
+    const timer = window.setTimeout(() => {
+      searchMarketAssets(q)
+        .then((res) => {
+          if (!cancelled) setRemoteSearchResults(res);
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteSearchResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setRemoteSearching(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [addSearchOpen, addSearchQuery]);
+
+  // Merge local loaded matches + full-market live remote matches (never shows unsolicited suggestions when empty!)
+  const addSearchResults = useMemo<SearchMarketResult[]>(() => {
     const q = addSearchQuery.trim().toLowerCase();
     if (!q) return [];
-    return assets.filter(
-      (a) =>
+    const seen = new Set<string>();
+    const merged: SearchMarketResult[] = [];
+    for (const a of assets) {
+      if (
         a.displaySymbol.toLowerCase().includes(q) ||
         a.symbol.toLowerCase().includes(q) ||
         a.zhName.toLowerCase().includes(q) ||
         a.name.toLowerCase().includes(q) ||
         a.sector.toLowerCase().includes(q)
-    );
-  }, [assets, addSearchQuery]);
+      ) {
+        seen.add(a.symbol);
+        merged.push({
+          symbol: a.symbol,
+          displaySymbol: a.displaySymbol,
+          zhName: a.zhName,
+          name: a.name,
+          category: a.category,
+          sector: a.sector,
+          price: a.price,
+          changePercent24h: a.changePercent24h,
+          source: a.source,
+        });
+      }
+    }
+    for (const r of remoteSearchResults) {
+      if (!seen.has(r.symbol)) {
+        seen.add(r.symbol);
+        merged.push(r);
+      }
+    }
+    return merged.slice(0, 18);
+  }, [assets, addSearchQuery, remoteSearchResults]);
 
   const visiblePills = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -434,10 +502,12 @@ export function OvercastHome({
   };
 
   const handleCarouselTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (editMode) return;
     touchSwipeStartXRef.current = e.touches[0].clientX;
   };
 
   const handleCarouselTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (editMode) return;
     const el = carouselRef.current;
     if (!el || touchSwipeStartXRef.current === null) return;
     const dx = e.touches[0].clientX - touchSwipeStartXRef.current;
@@ -500,12 +570,12 @@ export function OvercastHome({
 
   const heroFontSizeClass =
     heroBigNumeral.length <= 4
-      ? 'text-[148px] sm:text-[188px]'
+      ? 'text-[clamp(80px,24.5vw,156px)]'
       : heroBigNumeral.length <= 6
-        ? 'text-[120px] sm:text-[156px]'
+        ? 'text-[clamp(66px,20.5vw,136px)]'
         : heroBigNumeral.length <= 8
-          ? 'text-[96px] sm:text-[128px]'
-          : 'text-[76px] sm:text-[106px]';
+          ? 'text-[clamp(52px,16vw,112px)]'
+          : 'text-[clamp(42px,13vw,92px)]';
 
   const heroPositive = (heroAsset?.changePercent24h ?? 0) >= 0;
   const heroFlash = heroAsset ? tickFlash[heroAsset.symbol] : undefined;
@@ -523,8 +593,8 @@ export function OvercastHome({
       }}
       className={
         isMarketTab
-          ? 'flex min-h-[calc(100dvh-168px)] flex-col justify-between gap-4'
-          : 'space-y-5'
+          ? 'flex flex-1 flex-col justify-between gap-3'
+          : 'space-y-4'
       }
     >
       {/* Expandable Top Search Pill (filters current watchlist) */}
@@ -563,7 +633,7 @@ export function OvercastHome({
 
       {/* ================= 1. CENTERED HERO PRICE + BLURRED LIVE TREND CHART ================= */}
       {heroAsset && (
-        <section className="flex flex-1 flex-col items-center justify-center pt-4 pb-2 text-center select-none">
+        <section className="flex flex-1 flex-col items-center justify-start pt-1 pb-2 text-center select-none">
           <motion.button
             type="button"
             whileTap={{ scale: 0.95 }}
@@ -573,11 +643,12 @@ export function OvercastHome({
                 setEditMode(false);
                 return;
               }
-              onOpenDetail(heroAsset);
+              const r = e.currentTarget.getBoundingClientRect();
+              onOpenDetail(heroAsset, { left: r.left, top: r.top, width: r.width, height: r.height });
             }}
-            className="liquid-glass inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium cursor-pointer"
+            className="liquid-glass inline-flex items-center gap-2 rounded-full px-5 py-2 text-[17px] sm:text-[19px] font-semibold tracking-tight cursor-pointer"
           >
-            <CandlestickChart className="h-3.5 w-3.5" style={{ color: palette.accent }} />
+            <CandlestickChart className="h-[18px] w-[18px]" style={{ color: palette.accent }} />
             <span>
               {heroAsset.zhName} · {heroAsset.displaySymbol}
             </span>
@@ -595,9 +666,10 @@ export function OvercastHome({
                 setEditMode(false);
                 return;
               }
-              onOpenDetail(heroAsset);
+              const r = e.currentTarget.getBoundingClientRect();
+              onOpenDetail(heroAsset, { left: r.left, top: r.top, width: r.width, height: r.height });
             }}
-            className="relative my-3 flex w-full max-w-[540px] flex-col items-center justify-center py-9 sm:py-12 cursor-pointer"
+            className="relative my-auto flex w-full max-w-[540px] flex-col items-center justify-center py-8 sm:py-12 cursor-pointer"
           >
             {/* Bottom Z-0 Layer: Softly-Blurred Live OHLC Candlesticks Backdrop */}
             <LiveBlurredChart
@@ -625,13 +697,7 @@ export function OvercastHome({
                   }}
                   transformTiming={{ duration: 520, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }}
                   spinTiming={{ duration: 520, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }}
-                  className={`hero-number-flow ${heroFontSizeClass} tracking-tight rounded-2xl px-1 ${
-                    heroFlash === 'up'
-                      ? 'tick-up'
-                      : heroFlash === 'down'
-                        ? 'tick-down'
-                        : ''
-                  }`}
+                  className={`hero-number-flow ${heroFontSizeClass} tracking-tight px-1`}
                 />
               </motion.button>
 
@@ -703,7 +769,8 @@ export function OvercastHome({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onOpenDetail(heroAsset);
+              const r = e.currentTarget.getBoundingClientRect();
+              onOpenDetail(heroAsset, { left: r.left, top: r.top, width: r.width, height: r.height });
             }}
             className="relative z-10 inline-flex items-center gap-1.5 text-[16px] font-medium tracking-tight tabular-nums cursor-pointer"
           >
@@ -749,8 +816,6 @@ export function OvercastHome({
                   id: 'crypto',
                   label: `虚拟货币 (${watchlistAssets.filter((a) => a.category === 'crypto').length})`,
                 },
-                { id: '3d', label: '3D 星系', icon: <Compass className="h-3.5 w-3.5" /> },
-                { id: 'stack', label: '11 开源栈', icon: <Layers className="h-3.5 w-3.5" /> },
               ] as const
             ).map((tab) => {
               const active = activeTab === tab.id;
@@ -769,7 +834,6 @@ export function OvercastHome({
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}
                 >
-                  {'icon' in tab && tab.icon}
                   <span>{tab.label}</span>
                 </button>
               );
@@ -815,7 +879,7 @@ export function OvercastHome({
                     autoFocus
                     value={addSearchQuery}
                     onChange={(e) => setAddSearchQuery(e.target.value)}
-                    placeholder="搜索要添加的美股或虚拟货币 (如 MSFT / DOGE / 谷歌)..."
+                    placeholder="全市场搜索美股或币安币种 (如 PEPE / TON / BABA / PLTR)..."
                     className="w-full bg-transparent text-xs outline-none placeholder:text-[color:var(--text-tertiary)]"
                   />
                   {addSearchQuery && (
@@ -843,8 +907,16 @@ export function OvercastHome({
 
               {/* Only render search results once the user types a query */}
               {addSearchQuery.trim() !== '' && (
-                <div className="max-h-[210px] overflow-y-auto space-y-1.5 pt-0.5">
-                  {addSearchResults.length === 0 ? (
+                <div className="max-h-[220px] overflow-y-auto space-y-1.5 pt-0.5">
+                  {remoteSearching && addSearchResults.length === 0 ? (
+                    <div
+                      className="flex items-center justify-center gap-2 py-4 text-xs"
+                      style={{ color: 'var(--text-tertiary)' }}
+                    >
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F2D492]" />
+                      <span>正在全市场检索 Binance 与美股标的...</span>
+                    </div>
+                  ) : addSearchResults.length === 0 ? (
                     <div
                       className="py-4 text-center text-xs"
                       style={{ color: 'var(--text-tertiary)' }}
@@ -854,6 +926,7 @@ export function OvercastHome({
                   ) : (
                     addSearchResults.map((a) => {
                       const alreadyIn = watchlist.includes(a.symbol);
+                      const isAdding = addingSym === a.symbol;
                       return (
                         <div
                           key={a.symbol}
@@ -865,40 +938,66 @@ export function OvercastHome({
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 text-xs font-semibold">
-                              <span>{a.zhName}</span>
+                              <span className="truncate">{a.zhName}</span>
                               <span style={{ color: 'var(--text-tertiary)' }}>
                                 {a.displaySymbol}
                               </span>
+                              <span
+                                className="rounded-full px-1.5 py-0.2 text-[9px] font-medium"
+                                style={{
+                                  background:
+                                    a.category === 'crypto'
+                                      ? 'rgba(242,212,146,0.14)'
+                                      : 'rgba(169,198,240,0.14)',
+                                  color: a.category === 'crypto' ? '#F2D492' : '#A9C6F0',
+                                }}
+                              >
+                                {a.category === 'crypto' ? 'Binance' : '美股'}
+                              </span>
                             </div>
                             <div
-                              className="text-[10px] tabular-nums"
+                              className="text-[10px] tabular-nums truncate"
                               style={{ color: 'var(--text-secondary)' }}
                             >
-                              {formatMoney(a.price, currency, fxRates)} · {formatPct(a.changePercent24h)}
+                              {a.price !== undefined
+                                ? `${formatMoney(a.price, currency, fxRates)} · ${formatPct(a.changePercent24h ?? 0)}`
+                                : `${a.sector} · ${a.source}`}
                             </div>
                           </div>
 
                           {alreadyIn ? (
-                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[#6EE7A8] bg-[#6EE7A8]/15">
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[#6EE7A8] bg-[#6EE7A8]/15">
                               <Check className="h-3 w-3" />
                               已添加
                             </span>
                           ) : (
                             <motion.button
                               type="button"
+                              disabled={isAdding}
                               whileTap={{ scale: 0.85 }}
-                              onClick={() => {
-                                onToggleWatchlist(a.symbol);
-                                onFocusHero(a);
+                              onClick={async () => {
+                                setAddingSym(a.symbol);
+                                try {
+                                  await onAddSearchSymbol(
+                                    a.symbol,
+                                    `${a.zhName} (${a.displaySymbol})`
+                                  );
+                                } finally {
+                                  setAddingSym(null);
+                                }
                               }}
                               aria-label={`添加 ${a.zhName} 到自选`}
-                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#11151E] cursor-pointer shadow-md"
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#11151E] cursor-pointer shadow-md disabled:opacity-60"
                               style={{
                                 background:
                                   'linear-gradient(135deg, #F5DC9F 0%, #EAB875 100%)',
                               }}
                             >
-                              <Plus className="h-4 w-4 stroke-[2.6]" />
+                              {isAdding ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Plus className="h-4 w-4 stroke-[2.6]" />
+                              )}
                             </motion.button>
                           )}
                         </div>
@@ -913,7 +1012,7 @@ export function OvercastHome({
 
         {/* Horizontal Scrollable Watchlist Row with Soft Elastic Overscroll Edge Glow */}
         {isMarketTab && (
-          <section className="relative -mx-4 overflow-hidden">
+          <section data-no-ptr="true" className="relative -mx-4 overflow-hidden">
             {/* Soft luminous rubber-band edge cushion on LEFT limit */}
             <div
               aria-hidden="true"
@@ -944,7 +1043,9 @@ export function OvercastHome({
               onTouchEnd={handleCarouselTouchEnd}
               onTouchCancel={handleCarouselTouchEnd}
               onWheel={handleCarouselWheel}
-              className="no-scrollbar overflow-x-auto px-4 pt-2.5 pb-1.5 snap-x"
+              className={`no-scrollbar px-4 pt-2.5 pb-1.5 ${
+                editMode ? 'overflow-x-auto touch-pan-x' : 'overflow-x-auto snap-x'
+              }`}
             >
               <motion.div
                 animate={{
@@ -986,14 +1087,20 @@ export function OvercastHome({
                           onPressStart={startLongPress}
                           onPressMove={moveLongPress}
                           onPressEnd={cancelLongPress}
-                          onCardClick={() => {
+                          onCardClick={(el) => {
                             if (longPressTriggeredRef.current) {
                               longPressTriggeredRef.current = false;
                               return;
                             }
                             if (editMode) return;
                             if (heroAsset?.symbol === item.symbol) {
-                              onOpenDetail(item);
+                              const r = el.getBoundingClientRect();
+                              onOpenDetail(item, {
+                                left: r.left,
+                                top: r.top,
+                                width: r.width,
+                                height: r.height,
+                              });
                             } else {
                               onFocusHero(item);
                             }
@@ -1027,6 +1134,11 @@ export function OvercastHome({
                 </motion.button>
               </motion.div>
             </div>
+            {editMode && (
+              <div className="px-4 pt-1 text-center text-[11px] font-medium text-[#F2D492]/90">
+                按住任意卡片左右拖动排序 · 点击右上角 ✕ 删除
+              </div>
+            )}
           </section>
         )}
       </div>

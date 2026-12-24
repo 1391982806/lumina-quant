@@ -18,7 +18,7 @@
   /* iOS 27 Liquid Glass over Overcast Immersive Sky */
   --glass-bg: rgba(255, 255, 255, 0.068);
   --glass-bg-strong: rgba(18, 22, 30, 0.72);
-  --glass-bg-sheet: rgba(11, 14, 21, 0.88);
+  --glass-bg-sheet: rgba(11, 15, 24, 0.96);
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-border-top: rgba(255, 255, 255, 0.28);
   --glass-border-bottom: rgba(255, 255, 255, 0.05);
@@ -60,7 +60,7 @@
 
   --glass-bg: rgba(255, 255, 255, 0.58);
   --glass-bg-strong: rgba(255, 255, 255, 0.78);
-  --glass-bg-sheet: rgba(246, 249, 253, 0.92);
+  --glass-bg-sheet: rgba(246, 249, 253, 0.97);
   --glass-border: rgba(255, 255, 255, 0.85);
   --glass-border-top: rgba(255, 255, 255, 1);
   --glass-border-bottom: rgba(30, 50, 86, 0.1);
@@ -92,19 +92,28 @@
 }
 
 html,
-body,
-#root {
+body {
   height: 100%;
   margin: 0;
   padding: 0;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family:
-    -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
-    "PingFang SC", "Hiragino Sans GB", sans-serif;
+    "Outfit", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    "PingFang SC", "Noto Sans SC", "Roboto", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
+  overscroll-behavior-y: contain;
+}
+
+#root {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  position: relative;
+  z-index: 0;
 }
 
 .tabular-nums {
@@ -148,18 +157,18 @@ body,
   filter: drop-shadow(0 6px 20px rgba(24, 42, 76, 0.1));
 }
 
-/* Overcast Translucent Frosted Modular Cards */
+/* Overcast Translucent Frosted Modular Cards (120Hz mobile frame-budget tuned) */
 .overcast-pill-card {
   position: relative;
   background: var(--bg-card);
-  backdrop-filter: blur(26px) saturate(165%);
-  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  backdrop-filter: blur(12px) saturate(155%);
+  -webkit-backdrop-filter: blur(12px) saturate(155%);
   border: 1px solid var(--glass-border);
   border-top-color: var(--glass-border-top);
   box-shadow:
-    0 12px 28px -12px rgba(0, 0, 0, 0.52),
+    0 10px 24px -10px rgba(0, 0, 0, 0.5),
     inset 0 1px 0.5px rgba(255, 255, 255, 0.16);
-  transition: background-color 0.22s ease, border-color 0.22s ease, transform 0.22s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
 }
 
 .overcast-row-card {
@@ -221,13 +230,18 @@ body,
 .liquid-glass-sheet {
   position: relative;
   background: var(--glass-bg-sheet);
-  backdrop-filter: blur(50px) saturate(215%) brightness(1.04);
-  -webkit-backdrop-filter: blur(50px) saturate(215%) brightness(1.04);
   border: 1px solid var(--glass-border);
   border-top-color: var(--glass-border-top);
   box-shadow:
-    0 28px 90px rgba(0, 0, 0, 0.72),
-    inset 0 1px 1px rgba(255, 255, 255, 0.28);
+    0 24px 64px rgba(0, 0, 0, 0.72),
+    inset 0 1px 1px rgba(255, 255, 255, 0.26);
+}
+
+@media (min-width: 640px) {
+  .liquid-glass-sheet {
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+  }
 }
 
 .liquid-pill-active {
@@ -301,18 +315,16 @@ body,
   animation: tickPulseDown 0.65s ease-out;
 }
 
-/* NumberFlow monumental iOS 27 typography (Shadow-DOM safe) */
+/* NumberFlow monumental numeral (Android + iOS optical thin finish, zero clipping) */
 .hero-number-flow {
-  font-family: ui-rounded, "SF Pro Rounded", "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  font-family: "Outfit", ui-rounded, "SF Pro Rounded", "SF Pro Display", -apple-system, "Roboto", "PingFang SC", sans-serif;
   font-weight: 200;
-  letter-spacing: -0.048em;
-  line-height: 0.9;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
   font-variant-numeric: tabular-nums;
-  transform: scaleY(1.12);
-  transform-origin: center center;
-  color: rgba(252, 254, 255, 0.96);
-  filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.52)) drop-shadow(0 2px 14px rgba(255, 255, 255, 0.16));
-  --number-flow-char-height: 0.92em;
+  color: rgba(252, 254, 255, 0.97);
+  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.5)) drop-shadow(0 2px 12px rgba(255, 255, 255, 0.16));
+  --number-flow-char-height: 1.02em;
 }
 
 [data-theme="light"] .hero-number-flow {

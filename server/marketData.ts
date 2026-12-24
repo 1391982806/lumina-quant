@@ -1219,3 +1219,436 @@ export async function getCCXTExchangeQuotes(
   }
   return undefined;
 }
+
+// ================= FULL-MARKET LIVE SEARCH & DYNAMIC ASSET RESOLUTION =================
+
+interface BinanceFullTicker {
+  symbol: string;
+  base: string;
+  price: number;
+  change: number;
+  changePct: number;
+  high: number;
+  low: number;
+  quoteVolume: number;
+}
+
+const CRYPTO_ZH_ALIASES: Record<string, string> = {
+  BTC: '比特币',
+  ETH: '以太坊',
+  SOL: '索拉纳',
+  BNB: '币安币',
+  XRP: '瑞波币',
+  DOGE: '狗狗币',
+  ADA: '艾达币',
+  TRX: '波场',
+  LTC: '莱特币',
+  BCH: '比特币现金',
+  DOT: '波卡',
+  SHIB: '柴犬币',
+  PEPE: '佩佩币',
+  TON: 'Toncoin',
+  UNI: 'Uniswap',
+  LINK: '预言机 LINK',
+  AVAX: '雪崩协议',
+  AAVE: 'Aave 借贷',
+  SUI: 'Sui 公链',
+  APT: 'Aptos',
+  NEAR: 'NEAR 协议',
+  ARB: 'Arbitrum',
+  OP: 'Optimism',
+  FIL: 'Filecoin',
+  ATOM: 'Cosmos 原子币',
+  ETC: '以太经典',
+  ORDI: '铭文 ORDI',
+  WIF: '帽子狗 WIF',
+  BONK: 'Bonk',
+  FET: 'ASI 人工超级智能',
+  TAO: 'Bittensor AI',
+  RENDER: 'Render 算力',
+  TRUMP: 'TRUMP',
+  WLD: '世界币 WLD',
+  ENA: 'Ethena',
+  PENDLE: 'Pendle',
+  ONDO: 'Ondo RWA',
+  HBAR: 'Hedera',
+  XLM: '恒星币',
+};
+
+const STOCK_ZH_ALIASES: Array<{ zh: string; symbol: string; name: string; sector: string }> = [
+  { zh: '阿里巴巴', symbol: 'BABA', name: 'Alibaba Group', sector: '中概电商与云' },
+  { zh: '拼多多', symbol: 'PDD', name: 'PDD Holdings', sector: '中概电商' },
+  { zh: '台积电', symbol: 'TSM', name: 'Taiwan Semiconductor', sector: '晶圆代工龙头' },
+  { zh: '奈飞', symbol: 'NFLX', name: 'Netflix, Inc.', sector: '流媒体' },
+  { zh: '博通', symbol: 'AVGO', name: 'Broadcom Inc.', sector: 'AI 芯片与网络' },
+  { zh: '英特尔', symbol: 'INTC', name: 'Intel Corporation', sector: '半导体芯片' },
+  { zh: '帕兰提尔', symbol: 'PLTR', name: 'Palantir Technologies', sector: 'AI 大数据' },
+  { zh: '微策略', symbol: 'MSTR', name: 'Strategy Inc.', sector: '比特币金库股' },
+  { zh: '纳斯达克100 ETF', symbol: 'QQQ', name: 'Invesco QQQ Trust', sector: '纳指科技 ETF' },
+  { zh: '蔚来', symbol: 'NIO', name: 'NIO Inc.', sector: '新能源车' },
+  { zh: '小鹏汽车', symbol: 'XPEV', name: 'XPeng Inc.', sector: '新能源车' },
+  { zh: '理想汽车', symbol: 'LI', name: 'Li Auto Inc.', sector: '新能源车' },
+  { zh: '百度', symbol: 'BIDU', name: 'Baidu, Inc.', sector: 'AI 与搜索' },
+  { zh: '京东', symbol: 'JD', name: 'JD.com, Inc.', sector: '中概电商' },
+  { zh: '阿斯麦', symbol: 'ASML', name: 'ASML Holding', sector: '光刻机龙头' },
+  { zh: 'ARM 芯片', symbol: 'ARM', name: 'Arm Holdings', sector: '芯片架构' },
+  { zh: '高通', symbol: 'QCOM', name: 'Qualcomm Inc.', sector: '移动芯片' },
+  { zh: '甲骨文', symbol: 'ORCL', name: 'Oracle Corporation', sector: '云数据库' },
+  { zh: '优步', symbol: 'UBER', name: 'Uber Technologies', sector: '出行平台' },
+  { zh: '礼来', symbol: 'LLY', name: 'Eli Lilly and Co.', sector: '创新医药' },
+  { zh: '黄金 ETF', symbol: 'GLD', name: 'SPDR Gold Shares', sector: '黄金大宗商品' },
+  { zh: '白银 ETF', symbol: 'SLV', name: 'iShares Silver Trust', sector: '白银大宗商品' },
+  { zh: '伯克希尔', symbol: 'BRK-B', name: 'Berkshire Hathaway', sector: '综合金融' },
+  { zh: '摩根大通', symbol: 'JPM', name: 'JPMorgan Chase', sector: '美国大行' },
+  { zh: '迪士尼', symbol: 'DIS', name: 'Walt Disney Co.', sector: '文娱消费' },
+  { zh: '可口可乐', symbol: 'KO', name: 'Coca-Cola Co.', sector: '必需消费' },
+  { zh: '好市多', symbol: 'COST', name: 'Costco Wholesale', sector: '会员零售' },
+  { zh: '沃尔玛', symbol: 'WMT', name: 'Walmart Inc.', sector: '零售巨头' },
+];
+
+async function fetchAllBinanceUsdtTickers(): Promise<BinanceFullTicker[]> {
+  const cached = getCached<BinanceFullTicker[]>('binance-all-usdt');
+  if (cached) return cached;
+
+  try {
+    const rows = await fetchBinanceJson<Array<{
+      symbol: string;
+      lastPrice: string;
+      priceChange: string;
+      priceChangePercent: string;
+      highPrice: string;
+      lowPrice: string;
+      quoteVolume: string;
+    }>>('/api/v3/ticker/24hr', 5500);
+
+    const list: BinanceFullTicker[] = [];
+    for (const r of rows) {
+      if (!r.symbol.endsWith('USDT')) continue;
+      const base = r.symbol.slice(0, -4);
+      if (
+        !base ||
+        base.endsWith('UP') ||
+        base.endsWith('DOWN') ||
+        base.endsWith('BULL') ||
+        base.endsWith('BEAR')
+      ) {
+        continue;
+      }
+      const price = Number(r.lastPrice);
+      const quoteVolume = Number(r.quoteVolume);
+      if (!Number.isFinite(price) || price <= 0 || quoteVolume < 20_000) continue;
+      list.push({
+        symbol: r.symbol,
+        base,
+        price,
+        change: Number(r.priceChange),
+        changePct: Number(r.priceChangePercent),
+        high: Number(r.highPrice),
+        low: Number(r.lowPrice),
+        quoteVolume,
+      });
+    }
+    list.sort((a, b) => b.quoteVolume - a.quoteVolume);
+    setCached('binance-all-usdt', list, 60_000);
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+function buildDynamicCryptoAsset(t: BinanceFullTicker): AssetSummary {
+  const iv30d = Math.min(125, Math.max(42, Number((Math.abs(t.changePct) * 6.5 + 52).toFixed(1))));
+  const candles = generateSyntheticCandles(t.price, t.changePct, iv30d, t.symbol, 72, 3600);
+  const zhName = CRYPTO_ZH_ALIASES[t.base] ?? t.base;
+
+  const summaryBase: AssetSummary = {
+    symbol: t.symbol,
+    displaySymbol: t.base,
+    name: `${t.base} / USDT`,
+    zhName,
+    category: 'crypto',
+    sector: 'Binance 现货',
+    price: Number(t.price.toPrecision(6)),
+    change24h: Number(t.change.toPrecision(5)),
+    changePercent24h: Number(t.changePct.toFixed(2)),
+    high24h: Number(t.high.toPrecision(6)),
+    low24h: Number(t.low.toPrecision(6)),
+    volume24h: Math.round(t.quoteVolume),
+    marketCap: Math.round(t.quoteVolume * 14),
+    sparkline: candles.slice(-24).map((c) => c.close),
+    source: 'Binance',
+    isLive: true,
+    fundingRate: 0.01,
+    iv30d,
+    aiSignal: {
+      rating: 'HOLD',
+      label: '震荡观望',
+      confidence: 62,
+      score: 0,
+      oneLiner: '',
+    },
+  };
+
+  const advice = computeAIQuantAdvice(summaryBase, candles);
+  summaryBase.aiSignal = {
+    rating: advice.rating,
+    label: advice.label,
+    confidence: advice.confidence,
+    score: advice.compositeScore,
+    oneLiner: advice.regime,
+  };
+  return summaryBase;
+}
+
+async function buildDynamicStockAsset(symbol: string): Promise<AssetSummary | null> {
+  const upper = symbol.toUpperCase();
+  const key = `dyn-stock-${upper}`;
+  const cached = getCached<AssetSummary>(key);
+  if (cached) return cached;
+
+  const live = await fetchStockQuote(upper);
+  if (!live || live.price <= 0) return null;
+
+  const alias = STOCK_ZH_ALIASES.find((a) => a.symbol === upper);
+  const iv30d = Math.min(95, Math.max(18, Number((Math.abs(live.changePct) * 5 + 28).toFixed(1))));
+  const candles = generateSyntheticCandles(live.price, live.changePct, iv30d, upper, 72, 3600);
+  const sparkline = live.sparkline.length >= 8 ? live.sparkline : candles.slice(-24).map((c) => c.close);
+
+  const summaryBase: AssetSummary = {
+    symbol: upper,
+    displaySymbol: upper,
+    name: alias?.name ?? upper,
+    zhName: alias?.zh ?? upper,
+    category: 'stock',
+    sector: alias?.sector ?? '美股 / ETF',
+    price: Number(live.price.toPrecision(6)),
+    change24h: Number(live.change.toPrecision(5)),
+    changePercent24h: Number(live.changePct.toFixed(2)),
+    high24h: Number(live.high.toPrecision(6)),
+    low24h: Number(live.low.toPrecision(6)),
+    volume24h: Math.round(live.volumeUsd),
+    marketCap: Math.round(live.volumeUsd * 45),
+    sparkline,
+    source: 'OpenBB / Yahoo',
+    isLive: true,
+    beta: 1.15,
+    iv30d,
+    aiSignal: {
+      rating: 'HOLD',
+      label: '震荡观望',
+      confidence: 64,
+      score: 0,
+      oneLiner: '',
+    },
+  };
+
+  const advice = computeAIQuantAdvice(summaryBase, candles);
+  summaryBase.aiSignal = {
+    rating: advice.rating,
+    label: advice.label,
+    confidence: advice.confidence,
+    score: advice.compositeScore,
+    oneLiner: advice.regime,
+  };
+  setCached(key, summaryBase, 25_000);
+  return summaryBase;
+}
+
+export async function resolveAssetBySymbol(rawSymbol: string): Promise<AssetSummary | null> {
+  const upper = rawSymbol.trim().toUpperCase();
+  if (!upper) return null;
+
+  const markets = await getAllMarkets();
+  const seedHit = markets.find((m) => m.symbol === upper || m.displaySymbol === upper);
+  if (seedHit) return seedHit;
+
+  // Check Binance full USDT universe first for *USDT or known crypto ticker
+  const binanceList = await fetchAllBinanceUsdtTickers();
+  const bHit = binanceList.find((t) => t.symbol === upper || t.base === upper);
+  if (bHit && (upper.endsWith('USDT') || bHit.quoteVolume > 500_000)) {
+    // If the user explicitly typed a stock symbol without USDT, check stock alias first
+    const isKnownStock = STOCK_ZH_ALIASES.some((s) => s.symbol === upper);
+    if (!isKnownStock || upper.endsWith('USDT')) {
+      return buildDynamicCryptoAsset(bHit);
+    }
+  }
+
+  // Otherwise try Yahoo Finance US Stock / ETF
+  const stockAsset = await buildDynamicStockAsset(upper);
+  if (stockAsset) return stockAsset;
+
+  // Final fallback: lower-volume Binance USDT pair
+  if (bHit) return buildDynamicCryptoAsset(bHit);
+  return null;
+}
+
+export async function getMarketsWithExtras(extraSymbols: string[] = []): Promise<AssetSummary[]> {
+  const baseMarkets = await getAllMarkets();
+  if (!extraSymbols.length) return baseMarkets;
+
+  const existing = new Set(baseMarkets.map((m) => m.symbol));
+  const missing = Array.from(
+    new Set(
+      extraSymbols
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => s && !existing.has(s))
+    )
+  ).slice(0, 24);
+
+  if (missing.length === 0) return baseMarkets;
+
+  const resolved = await Promise.all(missing.map((sym) => resolveAssetBySymbol(sym)));
+  const extras = resolved.filter((a): a is AssetSummary => a !== null && !existing.has(a.symbol));
+  return [...baseMarkets, ...extras];
+}
+
+export interface SearchMarketResult {
+  symbol: string;
+  displaySymbol: string;
+  zhName: string;
+  name: string;
+  category: 'stock' | 'crypto';
+  sector: string;
+  price?: number;
+  changePercent24h?: number;
+  source: string;
+}
+
+export async function searchMarketAssets(rawQuery: string): Promise<SearchMarketResult[]> {
+  const q = rawQuery.trim();
+  if (!q) return [];
+  const lower = q.toLowerCase();
+  const upper = q.toUpperCase();
+
+  const results: SearchMarketResult[] = [];
+  const seen = new Set<string>();
+  const push = (item: SearchMarketResult) => {
+    if (seen.has(item.symbol)) return;
+    seen.add(item.symbol);
+    results.push(item);
+  };
+
+  // 1. Seed assets (instant)
+  const seedMarkets = await getAllMarkets();
+  for (const a of seedMarkets) {
+    if (
+      a.symbol.toLowerCase().includes(lower) ||
+      a.displaySymbol.toLowerCase().includes(lower) ||
+      a.zhName.toLowerCase().includes(lower) ||
+      a.name.toLowerCase().includes(lower) ||
+      a.sector.toLowerCase().includes(lower)
+    ) {
+      push({
+        symbol: a.symbol,
+        displaySymbol: a.displaySymbol,
+        zhName: a.zhName,
+        name: a.name,
+        category: a.category,
+        sector: a.sector,
+        price: a.price,
+        changePercent24h: a.changePercent24h,
+        source: a.source,
+      });
+    }
+  }
+
+  // 2. Full Binance Spot USDT Universe (~400+ live coins) + Yahoo Finance US Stocks/ETFs in parallel
+  const aliasStockMatches = STOCK_ZH_ALIASES.filter(
+    (s) => s.zh.toLowerCase().includes(lower) || s.symbol.toLowerCase().includes(lower) || s.name.toLowerCase().includes(lower)
+  );
+  const yahooQuery = aliasStockMatches[0]?.symbol ?? q;
+
+  const [binanceAll, yahooQuotes] = await Promise.all([
+    fetchAllBinanceUsdtTickers(),
+    (async () => {
+      try {
+        const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(yahooQuery)}&quotesCount=10&newsCount=0`;
+        const json = (await fetchWithTimeout(url, 3500, {
+          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+        })) as {
+          quotes?: Array<{
+            symbol?: string;
+            shortname?: string;
+            longname?: string;
+            quoteType?: string;
+            exchange?: string;
+            sector?: string;
+          }>;
+        };
+        return (json.quotes ?? []).filter(
+          (item) =>
+            item.symbol &&
+            (item.quoteType === 'EQUITY' || item.quoteType === 'ETF') &&
+            !item.symbol.includes('.')
+        );
+      } catch {
+        return [];
+      }
+    })(),
+  ]);
+
+  // Match Binance coins by exact base, prefix, substring, or Chinese alias
+  const binanceMatches = binanceAll
+    .filter((t) => {
+      const zh = (CRYPTO_ZH_ALIASES[t.base] ?? '').toLowerCase();
+      return (
+        t.base === upper ||
+        t.symbol === upper ||
+        t.base.toLowerCase().includes(lower) ||
+        t.symbol.toLowerCase().includes(lower) ||
+        (zh && zh.includes(lower))
+      );
+    })
+    .sort((a, b) => {
+      const aExact = a.base === upper || a.symbol === upper ? 1 : 0;
+      const bExact = b.base === upper || b.symbol === upper ? 1 : 0;
+      if (aExact !== bExact) return bExact - aExact;
+      const aPre = a.base.startsWith(upper) ? 1 : 0;
+      const bPre = b.base.startsWith(upper) ? 1 : 0;
+      if (aPre !== bPre) return bPre - aPre;
+      return b.quoteVolume - a.quoteVolume;
+    })
+    .slice(0, 10);
+
+  for (const t of binanceMatches) {
+    push({
+      symbol: t.symbol,
+      displaySymbol: t.base,
+      zhName: CRYPTO_ZH_ALIASES[t.base] ?? t.base,
+      name: `${t.base} / USDT`,
+      category: 'crypto',
+      sector: 'Binance 现货',
+      price: Number(t.price.toPrecision(6)),
+      changePercent24h: Number(t.changePct.toFixed(2)),
+      source: 'Binance',
+    });
+  }
+
+  for (const s of aliasStockMatches) {
+    push({
+      symbol: s.symbol,
+      displaySymbol: s.symbol,
+      zhName: s.zh,
+      name: s.name,
+      category: 'stock',
+      sector: s.sector,
+      source: 'Yahoo / 美股',
+    });
+  }
+
+  for (const y of yahooQuotes.slice(0, 8)) {
+    const sym = String(y.symbol).toUpperCase();
+    const alias = STOCK_ZH_ALIASES.find((a) => a.symbol === sym);
+    push({
+      symbol: sym,
+      displaySymbol: sym,
+      zhName: alias?.zh ?? y.shortname ?? y.longname ?? sym,
+      name: y.longname ?? y.shortname ?? sym,
+      category: 'stock',
+      sector: alias?.sector ?? y.sector ?? (y.quoteType === 'ETF' ? '美股 ETF' : '美股'),
+      source: y.exchange ? `美股 · ${y.exchange}` : 'Yahoo / 美股',
+    });
+  }
+
+  return results.slice(0, 18);
+}
