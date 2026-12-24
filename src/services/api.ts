@@ -86,11 +86,63 @@ export const STOCK_KLINE_PROVIDERS: Array<{
   { id: 'nasdaq', name: 'Nasdaq 官网', badge: 'Nasdaq', desc: '纳斯达克交易所公开日内分时源' },
 ];
 
+const API_BASE_STORAGE_KEY = 'lumina_api_base_url_v1';
+const ENV_API_BASE = (
+  (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
+    ?.VITE_API_BASE_URL ?? ''
+).trim();
+
+export function getApiBaseUrl(): string {
+  try {
+    const saved = localStorage.getItem(API_BASE_STORAGE_KEY)?.trim();
+    if (saved) return saved.replace(/\/+$/, '');
+  } catch {
+    // ignore
+  }
+  return ENV_API_BASE.replace(/\/+$/, '');
+}
+
+export function setApiBaseUrl(url: string): string {
+  const normalized = url.trim().replace(/\/+$/, '');
+  try {
+    if (normalized) localStorage.setItem(API_BASE_STORAGE_KEY, normalized);
+    else localStorage.removeItem(API_BASE_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  return normalized;
+}
+
+export function apiUrl(path: string): string {
+  const base = getApiBaseUrl();
+  return base ? `${base}${path}` : path;
+}
+
+export async function testApiConnection(customBase?: string): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  service?: string;
+  error?: string;
+}> {
+  const base = (customBase ?? getApiBaseUrl()).trim().replace(/\/+$/, '');
+  const target = base ? `${base}/api/health` : '/api/health';
+  const start = Date.now();
+  try {
+    const res = await fetch(target, { signal: AbortSignal.timeout(6000) });
+    const latencyMs = Date.now() - start;
+    if (!res.ok) return { ok: false, latencyMs, error: `HTTP ${res.status}` };
+    const json = (await res.json()) as { ok?: boolean; service?: string };
+    return { ok: Boolean(json.ok), latencyMs, service: json.service };
+  } catch (err) {
+    return { ok: false, latencyMs: Date.now() - start, error: String(err) };
+  }
+}
+
 export async function fetchMarkets(): Promise<{
   markets: AssetSummary[];
   updatedAt: string;
 }> {
-  const res = await fetch('/api/markets');
+  const res = await fetch(apiUrl('/api/markets'));
   if (!res.ok) throw new Error(`Failed to fetch markets (${res.status})`);
   return (await res.json()) as { markets: AssetSummary[]; updatedAt: string };
 }
@@ -106,7 +158,7 @@ export async function fetchAssetDetail(
   sources?: KlineSourceConfig
 ): Promise<AssetDetailPayload> {
   const res = await fetch(
-    `/api/asset/${encodeURIComponent(symbol)}/detail?interval=${encodeURIComponent(interval)}${buildSourceQuery(sources)}`
+    apiUrl(`/api/asset/${encodeURIComponent(symbol)}/detail?interval=${encodeURIComponent(interval)}${buildSourceQuery(sources)}`)
   );
   if (!res.ok) throw new Error(`Failed to fetch detail for ${symbol}`);
   return (await res.json()) as AssetDetailPayload;
@@ -124,7 +176,7 @@ export async function fetchAssetKlines(
   fallbackFrom?: string;
 }> {
   const res = await fetch(
-    `/api/asset/${encodeURIComponent(symbol)}/klines?interval=${encodeURIComponent(interval)}${buildSourceQuery(sources)}`
+    apiUrl(`/api/asset/${encodeURIComponent(symbol)}/klines?interval=${encodeURIComponent(interval)}${buildSourceQuery(sources)}`)
   );
   if (!res.ok) throw new Error(`Failed to fetch klines for ${symbol}`);
   return (await res.json()) as {
@@ -175,7 +227,7 @@ export async function fetchFxRates(): Promise<{
   live: boolean;
   updatedAt: string;
 }> {
-  const res = await fetch('/api/fx-rates');
+  const res = await fetch(apiUrl('/api/fx-rates'));
   if (!res.ok) throw new Error(`Failed to fetch FX rates (${res.status})`);
   return (await res.json()) as {
     rates: Record<CurrencyCode, number>;
@@ -188,7 +240,7 @@ export async function fetchWatchlistNews(
   symbols: string[]
 ): Promise<WatchlistNewsPayload> {
   const qs = symbols.length > 0 ? `?symbols=${encodeURIComponent(symbols.join(','))}` : '';
-  const res = await fetch(`/api/news${qs}`);
+  const res = await fetch(apiUrl(`/api/news${qs}`));
   if (!res.ok) throw new Error(`Failed to fetch news (${res.status})`);
   return (await res.json()) as WatchlistNewsPayload;
 }
@@ -238,7 +290,7 @@ export async function runBacktest(
   interval = '1h',
   initialCapital = 10000
 ): Promise<BacktestResult> {
-  const res = await fetch('/api/backtest', {
+  const res = await fetch(apiUrl('/api/backtest'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ symbol, prompt, interval, initialCapital }),
@@ -258,7 +310,7 @@ export async function sendInvestmentChat(
   isCustomLLM: boolean;
   warning?: string;
 }> {
-  const res = await fetch('/api/ai/chat', {
+  const res = await fetch(apiUrl('/api/ai/chat'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages, watchlist, llmConfig, mode }),
@@ -276,7 +328,7 @@ export async function synthesizeAIAdvice(
   symbol: string,
   llmConfig?: LLMConfig
 ): Promise<{ advice: AIQuantAdvice; llmWarning?: string }> {
-  const res = await fetch(`/api/asset/${encodeURIComponent(symbol)}/ai-synthesize`, {
+  const res = await fetch(apiUrl(`/api/asset/${encodeURIComponent(symbol)}/ai-synthesize`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(

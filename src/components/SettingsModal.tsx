@@ -1,7 +1,10 @@
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { toast } from 'sonner';
 import {
   CandlestickChart,
   Check,
+  Globe,
   KeyRound,
   Palette,
   Server,
@@ -12,6 +15,9 @@ import type { KlineSourceConfig, LLMConfig } from '../types/market';
 import {
   CRYPTO_KLINE_PROVIDERS,
   STOCK_KLINE_PROVIDERS,
+  getApiBaseUrl,
+  setApiBaseUrl,
+  testApiConnection,
 } from '../services/api';
 import { IOS_SPRING } from './LiquidGlass';
 
@@ -23,6 +29,7 @@ interface Props {
   onSelectTheme: (next: 'dark' | 'light') => void;
   onUpdateKlineSources: (next: KlineSourceConfig) => void;
   onUpdateLLM: (next: LLMConfig) => void;
+  onApiBaseSaved?: () => void;
   onClose: () => void;
 }
 
@@ -34,8 +41,25 @@ export function SettingsModal({
   onSelectTheme,
   onUpdateKlineSources,
   onUpdateLLM,
+  onApiBaseSaved,
   onClose,
 }: Props) {
+  const [serverInput, setServerInput] = useState<string>(() => getApiBaseUrl());
+  const [testingConn, setTestingConn] = useState(false);
+
+  const handleSaveServer = async () => {
+    const saved = setApiBaseUrl(serverInput);
+    setServerInput(saved);
+    setTestingConn(true);
+    const res = await testApiConnection(saved);
+    setTestingConn(false);
+    if (res.ok) {
+      toast.success(`绿云服务器连接成功（${res.latencyMs}ms）`);
+      onApiBaseSaved?.();
+    } else {
+      toast.error(`已保存地址，但暂无法连通后端：${res.error ?? '请检查端口或防火墙'}`);
+    }
+  };
   return (
     <AnimatePresence>
       {open && (
@@ -275,7 +299,46 @@ export function SettingsModal({
                 </p>
               </div>
 
-              {/* 3. Optional LLM API Key */}
+              {/* 3. GreenCloud VPS Backend Server URL (for Android APK & Remote Hosting) */}
+              <div
+                className="rounded-2xl p-4 space-y-2.5"
+                style={{ background: 'rgba(255,255,255,0.05)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <Globe className="h-4 w-4 text-[#6EE7A8]" />
+                    <span>绿云服务器后端地址</span>
+                  </div>
+                  <span className="rounded-full px-2 py-0.5 text-[10px] font-medium bg-white/10 text-[#A9C6F0]">
+                    APK 远程 API
+                  </span>
+                </div>
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  填写你部署在绿云服务器上的后端地址（如 <code className="text-[#F2D492]">https://quant.xxx.com</code> 或 <code className="text-[#F2D492]">http://你的IP:3001</code>），留空则使用当前网页同源地址。
+                </p>
+                <div className="flex items-center gap-2 text-xs">
+                  <input
+                    type="url"
+                    value={serverInput}
+                    onChange={(e) => setServerInput(e.target.value)}
+                    placeholder="https://你的域名 或 http://绿云IP:3001"
+                    className="flex-1 rounded-xl px-3 py-2 bg-white/8 border border-white/15 outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={testingConn}
+                    onClick={() => void handleSaveServer()}
+                    className="shrink-0 rounded-xl px-3 py-2 font-semibold text-[#11151E] cursor-pointer disabled:opacity-50"
+                    style={{
+                      background: 'linear-gradient(135deg, #6EE7A8 0%, #34D399 100%)',
+                    }}
+                  >
+                    {testingConn ? '测试中...' : '保存并测试'}
+                  </button>
+                </div>
+              </div>
+
+              {/* 4. Optional LLM API Key */}
               <div
                 className="rounded-2xl p-4 space-y-3"
                 style={{ background: 'rgba(255,255,255,0.05)' }}

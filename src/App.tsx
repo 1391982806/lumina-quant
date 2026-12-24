@@ -748,6 +748,10 @@ export function App() {
         onSelectTheme={(next) => setTheme(next)}
         onUpdateKlineSources={updateKlineSources}
         onUpdateLLM={updateLLM}
+        onApiBaseSaved={() => {
+          void loadMarkets(true);
+          void loadFx();
+        }}
         onClose={() => setSettingsOpen(false)}
       />
     </div>
