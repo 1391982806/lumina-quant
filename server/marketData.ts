@@ -359,7 +359,17 @@ function getCached<T>(key: string): T | null {
 }
 
 function setCached<T>(key: string, data: T, ttlMs: number): void {
-  cache.set(key, { data, expiresAt: Date.now() + ttlMs });
+  const now = Date.now();
+  if (cache.size > 400) {
+    for (const [k, v] of cache.entries()) {
+      if (v.expiresAt <= now) cache.delete(k);
+    }
+    if (cache.size > 500) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+  }
+  cache.set(key, { data, expiresAt: now + ttlMs });
 }
 
 async function fetchWithTimeout(url: string, timeoutMs = 4500, headers?: Record<string, string>) {

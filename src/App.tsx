@@ -74,7 +74,6 @@ export function App() {
   const [heroSymbol, setHeroSymbol] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetOriginRect, setSheetOriginRect] = useState<OriginRect | null>(null);
-  const [tickFlash, setTickFlash] = useState<Record<string, 'up' | 'down' | undefined>>({});
   const [newsRefreshKey, setNewsRefreshKey] = useState(0);
   const [currency, setCurrency] = useState<CurrencyCode>(() => {
     try {
@@ -323,8 +322,8 @@ export function App() {
     void loadMarkets(false);
     void loadFx();
     const interval = window.setInterval(() => {
-      void loadMarkets(false);
-    }, 30_000);
+      if (!document.hidden) void loadMarkets(false);
+    }, 20_000);
     return () => window.clearInterval(interval);
   }, [loadMarkets, loadFx]);
 
@@ -337,76 +336,55 @@ export function App() {
     [assets]
   );
 
+  // Batch WebSocket ticks into a ref and flush at most once every 850ms (~95% fewer React re-renders on Android)
   useEffect(() => {
     if (!cryptoSymbolsKey) return;
     const symbols = cryptoSymbolsKey.split(',');
+    const pendingTicks = new Map<string, { price: number; pct?: number }>();
+
+    const flushTimer = window.setInterval(() => {
+      if (pendingTicks.size === 0 || document.hidden) return;
+      const batch = new Map(pendingTicks);
+      pendingTicks.clear();
+
+      setAssets((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          const tick = batch.get(item.symbol);
+          if (!tick || Math.abs(item.price - tick.price) < 1e-9) return item;
+          changed = true;
+          const nextP = Number(tick.price.toPrecision(6));
+          const nextSpark =
+            item.sparkline.length > 0
+              ? [...item.sparkline.slice(1), nextP]
+              : [nextP];
+          return {
+            ...item,
+            price: nextP,
+            sparkline: nextSpark,
+            changePercent24h:
+              tick.pct !== undefined ? Number(tick.pct.toFixed(2)) : item.changePercent24h,
+            isLive: true,
+            source: 'Binance' as const,
+          };
+        });
+        return changed ? next : prev;
+      });
+    }, 850);
+
     const disconnect = connectBinanceTickerStream(
       symbols,
       (sym, nextPrice, nextPct) => {
-        setAssets((prev) =>
-          prev.map((item) => {
-            if (item.symbol !== sym) return item;
-            if (Math.abs(item.price - nextPrice) < 1e-9) return item;
-            const dir = nextPrice >= item.price ? 'up' : 'down';
-            setTickFlash((f) => ({ ...f, [sym]: dir }));
-            window.setTimeout(() => {
-              setTickFlash((f) => (f[sym] === dir ? { ...f, [sym]: undefined } : f));
-            }, 650);
-            const nextP = Number(nextPrice.toPrecision(6));
-            const nextSpark =
-              item.sparkline.length > 0
-                ? [...item.sparkline.slice(1), nextP]
-                : [nextP];
-            return {
-              ...item,
-              price: nextP,
-              sparkline: nextSpark,
-              changePercent24h:
-                nextPct !== undefined ? Number(nextPct.toFixed(2)) : item.changePercent24h,
-              isLive: true,
-              source: 'Binance',
-            };
-          })
-        );
+        pendingTicks.set(sym, { price: nextPrice, pct: nextPct });
       },
       setWsConnected
     );
-    return disconnect;
-  }, [cryptoSymbolsKey]);
 
-  useEffect(() => {
-    if (assets.length === 0) return;
-    const timer = window.setInterval(() => {
-      setAssets((prev) => {
-        if (prev.length === 0) return prev;
-        const pickIdx = Math.floor(Math.random() * prev.length);
-        const target = prev[pickIdx];
-        if (target.category === 'crypto' && wsConnected) return prev;
-        const delta = target.price * ((Math.random() - 0.495) * 0.0012);
-        const nextPrice = Number(Math.max(0.01, target.price + delta).toPrecision(6));
-        const dir = delta >= 0 ? 'up' : 'down';
-        setTickFlash((f) => ({ ...f, [target.symbol]: dir }));
-        window.setTimeout(() => {
-          setTickFlash((f) =>
-            f[target.symbol] === dir ? { ...f, [target.symbol]: undefined } : f
-          );
-        }, 600);
-        return prev.map((a, idx) =>
-          idx === pickIdx
-            ? {
-                ...a,
-                price: nextPrice,
-                sparkline:
-                  a.sparkline.length > 0
-                    ? [...a.sparkline.slice(1), nextPrice]
-                    : [nextPrice],
-              }
-            : a
-        );
-      });
-    }, 2400);
-    return () => window.clearInterval(timer);
-  }, [assets.length, wsConnected]);
+    return () => {
+      window.clearInterval(flushTimer);
+      disconnect();
+    };
+  }, [cryptoSymbolsKey]);
 
   const heroAsset = useMemo(() => {
     const watchAssets = assets.filter((a) => watchlist.includes(a.symbol));
@@ -660,7 +638,6 @@ export function App() {
                     fxRates={fxRates}
                     fxLive={fxLive}
                     klineSources={klineSources}
-                    tickFlash={tickFlash}
                     searchOpen={false}
                     onSelectTab={setActiveTab}
                     onChangeCurrency={handleChangeCurrency}

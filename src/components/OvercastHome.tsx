@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import NumberFlow from '@number-flow/react';
 import {
@@ -67,7 +67,6 @@ interface Props {
   fxRates: Record<CurrencyCode, number>;
   fxLive: boolean;
   klineSources: KlineSourceConfig;
-  tickFlash: Record<string, 'up' | 'down' | undefined>;
   searchOpen: boolean;
   onSelectTab: (tab: OvercastViewTab) => void;
   onChangeCurrency: (code: CurrencyCode) => void;
@@ -93,7 +92,7 @@ interface SortablePillProps {
   onCardClick: (el: HTMLElement) => void;
 }
 
-function SortableWatchlistPill({
+const SortableWatchlistPill = memo(function SortableWatchlistPill({
   item,
   idx,
   isHero,
@@ -261,7 +260,7 @@ function SortableWatchlistPill({
       </div>
     </motion.div>
   );
-}
+});
 
 function QuantTrendGlyph({
   positive,
@@ -293,7 +292,6 @@ export function OvercastHome({
   fxRates,
   fxLive,
   klineSources,
-  tickFlash,
   searchOpen,
   onSelectTab,
   onChangeCurrency,
@@ -312,25 +310,31 @@ export function OvercastHome({
   const [addingSym, setAddingSym] = useState<string | null>(null);
   const [currencyMenuOpen, setCurrencyMenuOpen] = useState(false);
   const [heroCandlesMap, setHeroCandlesMap] = useState<Record<string, CandlePoint[]>>({});
+  const fetchedHeroKeysRef = useRef<Set<string>>(new Set());
 
-  // Fetch real 1H OHLC candlesticks from the selected K-line source for the Hero backdrop
+  // Fetch real 1H OHLC candlesticks from the selected K-line source for the Hero backdrop (no dependency loop)
   useEffect(() => {
     const sym = heroAsset?.symbol;
     if (!sym) return;
     const cacheKey = `${sym}-${klineSources.cryptoSource}-${klineSources.stockSource}`;
-    if (heroCandlesMap[cacheKey]) return;
+    if (fetchedHeroKeysRef.current.has(cacheKey)) return;
+    fetchedHeroKeysRef.current.add(cacheKey);
     let cancelled = false;
     fetchAssetKlines(sym, '1h', klineSources)
       .then((res) => {
         if (!cancelled && res.candles.length >= 10) {
           setHeroCandlesMap((prev) => ({ ...prev, [cacheKey]: res.candles.slice(-30) }));
+        } else if (!cancelled) {
+          fetchedHeroKeysRef.current.delete(cacheKey);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        fetchedHeroKeysRef.current.delete(cacheKey);
+      });
     return () => {
       cancelled = true;
     };
-  }, [heroAsset?.symbol, klineSources, heroCandlesMap]);
+  }, [heroAsset?.symbol, klineSources]);
 
   // Long-press timer refs (cancels cleanly if user swipes horizontally)
   const pressTimerRef = useRef<number | null>(null);
@@ -578,7 +582,6 @@ export function OvercastHome({
           : 'text-[clamp(42px,13vw,92px)]';
 
   const heroPositive = (heroAsset?.changePercent24h ?? 0) >= 0;
-  const heroFlash = heroAsset ? tickFlash[heroAsset.symbol] : undefined;
   const isMarketTab =
     activeTab === 'all' || activeTab === 'stock' || activeTab === 'crypto';
 

@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { memo, useId, useMemo } from 'react';
 import { motion } from 'framer-motion';
 import type { CandlePoint } from '../types/market';
 import { IOS_SOFT_SPRING } from './LiquidGlass';
@@ -74,7 +74,7 @@ function synthesizeBarsFromSparkline(spark: number[], seedStr: string): SimpleBa
  * Renders softly blurred OHLC candlesticks + a glowing moving-average ribbon so the
  * giant crystal price floats seamlessly on top of the live K-line canvas.
  */
-export function LiveBlurredChart({
+export const LiveBlurredChart = memo(function LiveBlurredChart({
   symbol,
   data,
   candles,
@@ -246,4 +246,4 @@ export function LiveBlurredChart({
       </svg>
     </motion.div>
   );
-}
+});

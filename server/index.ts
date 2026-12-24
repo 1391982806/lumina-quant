@@ -37,6 +37,13 @@ app.use(express.json());
 
 const PORT = Number(process.env.PORT ?? 3001);
 
+process.on('unhandledRejection', (reason) => {
+  console.error('[Lumina Quant] Unhandled rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Lumina Quant] Uncaught exception:', err);
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,

@@ -173,11 +173,15 @@ export function AssetDetailSheet({
   const [showAILevels, setShowAILevels] = useState(true);
 
   useEffect(() => {
-    if (!asset || !open) return;
+    if (!asset || !open) {
+      setSourceMenuOpen(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
     setLlmNotice(null);
+    setSourceMenuOpen(false);
 
     fetchAssetDetail(asset.symbol, interval, klineSources)
       .then((res) => {
@@ -200,14 +204,14 @@ export function AssetDetailSheet({
   }, [asset?.symbol, open]);
 
   useEffect(() => {
-    if (!asset || !open || !detail) return;
+    if (!asset || !open || !detail || detail.asset.symbol !== asset.symbol) return;
     let cancelled = false;
     setKlineSwitching(true);
     fetchAssetKlines(asset.symbol, interval, klineSources)
       .then((res) => {
         if (cancelled) return;
         setDetail((prev) =>
-          prev
+          prev && prev.asset.symbol === asset.symbol
             ? {
                 ...prev,
                 candles: res.candles,
