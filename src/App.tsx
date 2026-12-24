@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { Toaster, toast } from 'sonner';
 import {
   ArrowDown,
   CandlestickChart,
@@ -9,8 +10,14 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { AssetSummary, KlineSourceConfig, LLMConfig } from './types/market';
-import { connectBinanceTickerStream, fetchFxRates, fetchMarkets } from './services/api';
-import { DEFAULT_FX_RATES, type CurrencyCode } from './utils/currency';
+import {
+  CRYPTO_KLINE_PROVIDERS,
+  STOCK_KLINE_PROVIDERS,
+  connectBinanceTickerStream,
+  fetchFxRates,
+  fetchMarkets,
+} from './services/api';
+import { DEFAULT_FX_RATES, getCurrencyMeta, type CurrencyCode } from './utils/currency';
 import { IOS_SOFT_SPRING, IOS_SPRING, LiquidSVGFilters } from './components/LiquidGlass';
 import {
   getMoodFromChange,
@@ -121,7 +128,16 @@ export function App() {
   });
 
   const updateKlineSources = useCallback((next: KlineSourceConfig) => {
-    setKlineSources(next);
+    setKlineSources((prev) => {
+      if (prev.cryptoSource !== next.cryptoSource) {
+        const meta = CRYPTO_KLINE_PROVIDERS.find((p) => p.id === next.cryptoSource);
+        toast.success(`加密 K 线源已切换至 ${meta?.name ?? next.cryptoSource}`);
+      } else if (prev.stockSource !== next.stockSource) {
+        const meta = STOCK_KLINE_PROVIDERS.find((p) => p.id === next.stockSource);
+        toast.success(`美股 K 线源已切换至 ${meta?.name ?? next.stockSource}`);
+      }
+      return next;
+    });
     try {
       localStorage.setItem('lumina_kline_sources_v1', JSON.stringify(next));
     } catch {
@@ -135,20 +151,64 @@ export function App() {
     if (meta) meta.setAttribute('content', theme === 'dark' ? '#0B1522' : '#EEF2F7');
   }, [theme]);
 
-  const toggleWatchlist = useCallback((symbol: string) => {
-    setWatchlist((prev) => {
-      const next = prev.includes(symbol)
-        ? prev.length > 1
+  const toggleWatchlist = useCallback(
+    (symbol: string) => {
+      const target = assets.find((a) => a.symbol === symbol);
+      const label = target ? `${target.zhName} (${target.displaySymbol})` : symbol;
+
+      setWatchlist((prev) => {
+        const removing = prev.includes(symbol);
+        if (removing && prev.length <= 1) {
+          toast.info('至少保留 1 个自选标的');
+          return prev;
+        }
+        const prevIdx = prev.indexOf(symbol);
+        const next = removing
           ? prev.filter((s) => s !== symbol)
-          : prev
-        : [...prev, symbol];
-      try {
-        localStorage.setItem('lumina_watchlist_v1', JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+          : [...prev, symbol];
+        try {
+          localStorage.setItem('lumina_watchlist_v1', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+
+        if (removing) {
+          toast(`已移出 ${label}`, {
+            action: {
+              label: '撤销',
+              onClick: () => {
+                setWatchlist((cur) => {
+                  if (cur.includes(symbol)) return cur;
+                  const restored = [...cur];
+                  restored.splice(Math.min(prevIdx, restored.length), 0, symbol);
+                  try {
+                    localStorage.setItem('lumina_watchlist_v1', JSON.stringify(restored));
+                  } catch {
+                    // ignore
+                  }
+                  return restored;
+                });
+              },
+            },
+          });
+        } else {
+          toast.success(`已添加 ${label} 到自选`);
+        }
+
+        return next;
+      });
+    },
+    [assets]
+  );
+
+  const reorderWatchlist = useCallback((nextOrder: string[]) => {
+    setWatchlist(nextOrder);
+    try {
+      localStorage.setItem('lumina_watchlist_v1', JSON.stringify(nextOrder));
+    } catch {
+      // ignore
+    }
+    toast.success('自选排序已更新');
   }, []);
 
   const updateLLM = (next: LLMConfig) => {
@@ -172,8 +232,12 @@ export function App() {
         )[0];
         return top?.symbol ?? res.markets[0]?.symbol ?? null;
       });
+      if (isManual) {
+        toast.success('实时行情与汇率已刷新');
+      }
     } catch (err) {
       console.error('Failed to load markets:', err);
+      if (isManual) toast.error('行情刷新失败，请稍后重试');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -182,6 +246,8 @@ export function App() {
 
   const handleChangeCurrency = useCallback((next: CurrencyCode) => {
     setCurrency(next);
+    const meta = getCurrencyMeta(next);
+    toast.success(`计价货币已切换为 ${meta.zhName} (${meta.code})`);
     try {
       localStorage.setItem('lumina_currency_v1', next);
     } catch {
@@ -499,6 +565,7 @@ export function App() {
                     onSelectTab={setActiveTab}
                     onChangeCurrency={handleChangeCurrency}
                     onToggleWatchlist={toggleWatchlist}
+                    onReorderWatchlist={reorderWatchlist}
                     onFocusHero={(a) => setHeroSymbol(a.symbol)}
                     onOpenDetail={openDetail}
                   />
@@ -659,6 +726,17 @@ export function App() {
         onClose={() => setSheetOpen(false)}
         onPrevAsset={() => stepAsset(-1)}
         onNextAsset={() => stepAsset(1)}
+      />
+
+      {/* Sonner iOS 27 Liquid Glass Toast Host */}
+      <Toaster
+        position="top-center"
+        theme={theme}
+        offset={16}
+        toastOptions={{
+          className: 'lumina-glass-toast',
+          duration: 2600,
+        }}
       />
 
       {/* Appearance & Settings Modal */}

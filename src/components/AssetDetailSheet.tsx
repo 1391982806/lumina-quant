@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { AnimatePresence, motion, type PanInfo } from 'framer-motion';
+import NumberFlow from '@number-flow/react';
 import {
   Activity,
   AlertTriangle,
@@ -56,6 +57,7 @@ import {
   LiquidSegment,
   SHEET_SPRING,
 } from './LiquidGlass';
+import { LiquidPopover, QuantTermTooltip } from './LiquidFloating';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { BacktestRiskPanel } from './BacktestRiskPanel';
 
@@ -382,8 +384,29 @@ export function AssetDetailSheet({
                     </span>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-baseline gap-2.5 tabular-nums">
-                    <span className="text-2xl font-bold tracking-tight">
-                      {fp(asset.price)}
+                    <span className="text-2xl font-bold tracking-tight inline-flex items-baseline">
+                      <span>{curMeta.symbol}</span>
+                      <NumberFlow
+                        value={asset.price * curRate}
+                        format={{
+                          maximumFractionDigits:
+                            asset.price * curRate >= 1000
+                              ? curMeta.code === 'JPY'
+                                ? 0
+                                : 2
+                              : asset.price * curRate >= 1
+                                ? curMeta.code === 'JPY'
+                                  ? 0
+                                  : 2
+                                : 4,
+                          minimumFractionDigits:
+                            curMeta.code === 'JPY'
+                              ? 0
+                              : asset.price * curRate >= 1
+                                ? 2
+                                : 4,
+                        }}
+                      />
                     </span>
                     <span
                       className="text-sm font-semibold"
@@ -461,109 +484,104 @@ export function AssetDetailSheet({
                           </div>
 
                           <div className="flex items-center gap-1.5">
-                            {/* Quick K-line Source Badge & Switcher */}
-                            <div className="relative">
-                              <button
-                                type="button"
-                                onClick={() => setSourceMenuOpen((v) => !v)}
-                                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors"
-                                style={{
-                                  background: 'rgba(110, 231, 168, 0.14)',
-                                  color: '#6EE7A8',
-                                  border: '1px solid rgba(110, 231, 168, 0.35)',
-                                }}
+                            {/* Floating-UI Smart Viewport-Aware K-line Source Switcher */}
+                            <LiquidPopover
+                              open={sourceMenuOpen}
+                              onOpenChange={setSourceMenuOpen}
+                              placement="bottom-end"
+                              className="w-[232px] p-2 text-left space-y-1"
+                              trigger={
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors"
+                                  style={{
+                                    background: 'rgba(110, 231, 168, 0.14)',
+                                    color: '#6EE7A8',
+                                    border: '1px solid rgba(110, 231, 168, 0.35)',
+                                  }}
+                                >
+                                  <span
+                                    className={`h-1.5 w-1.5 rounded-full bg-[#6EE7A8] ${
+                                      klineSwitching ? 'animate-ping' : ''
+                                    }`}
+                                  />
+                                  <span>
+                                    {detail.klineSourceLabel ??
+                                      (asset.category === 'crypto'
+                                        ? 'Binance 币安'
+                                        : 'Yahoo Finance')}
+                                  </span>
+                                  <ChevronDown className="h-3 w-3 opacity-75" />
+                                </button>
+                              }
+                            >
+                              <div
+                                className="flex items-center justify-between px-2 py-1 text-[10px]"
+                                style={{ color: 'var(--text-tertiary)' }}
                               >
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full bg-[#6EE7A8] ${
-                                    klineSwitching ? 'animate-ping' : ''
-                                  }`}
-                                />
                                 <span>
-                                  {detail.klineSourceLabel ??
-                                    (asset.category === 'crypto' ? 'Binance 币安' : 'Yahoo Finance')}
+                                  切换{asset.category === 'crypto' ? '加密' : '美股'} K 线平台
                                 </span>
-                                <ChevronDown className="h-3 w-3 opacity-75" />
-                              </button>
-
-                              <AnimatePresence>
-                                {sourceMenuOpen && (
-                                  <motion.div
-                                    initial={{ opacity: 0, y: -6, scale: 0.94 }}
-                                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                                    exit={{ opacity: 0, y: -6, scale: 0.94 }}
-                                    transition={IOS_SPRING}
-                                    className="liquid-glass-strong absolute right-0 top-8 z-30 w-[224px] rounded-2xl p-2 text-left shadow-2xl space-y-1"
+                                {onOpenSettings && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSourceMenuOpen(false);
+                                      onOpenSettings();
+                                    }}
+                                    className="text-[#F2D492] cursor-pointer"
                                   >
-                                    <div
-                                      className="flex items-center justify-between px-2 py-1 text-[10px]"
-                                      style={{ color: 'var(--text-tertiary)' }}
-                                    >
-                                      <span>
-                                        切换{asset.category === 'crypto' ? '加密' : '美股'} K 线平台
-                                      </span>
-                                      {onOpenSettings && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setSourceMenuOpen(false);
-                                            onOpenSettings();
-                                          }}
-                                          className="text-[#F2D492] cursor-pointer"
-                                        >
-                                          全部设置
-                                        </button>
-                                      )}
-                                    </div>
-                                    {(asset.category === 'crypto'
-                                      ? CRYPTO_KLINE_PROVIDERS
-                                      : STOCK_KLINE_PROVIDERS
-                                    ).map((p) => {
-                                      const active =
-                                        asset.category === 'crypto'
-                                          ? klineSources.cryptoSource === p.id
-                                          : klineSources.stockSource === p.id;
-                                      return (
-                                        <button
-                                          key={p.id}
-                                          type="button"
-                                          onClick={() => {
-                                            if (onUpdateKlineSources) {
-                                              onUpdateKlineSources(
-                                                asset.category === 'crypto'
-                                                  ? {
-                                                      ...klineSources,
-                                                      cryptoSource:
-                                                        p.id as KlineSourceConfig['cryptoSource'],
-                                                    }
-                                                  : {
-                                                      ...klineSources,
-                                                      stockSource:
-                                                        p.id as KlineSourceConfig['stockSource'],
-                                                    }
-                                              );
-                                            }
-                                            setSourceMenuOpen(false);
-                                          }}
-                                          className="w-full flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs cursor-pointer hover:bg-white/10"
-                                          style={{
-                                            background: active
-                                              ? 'rgba(242, 212, 146, 0.16)'
-                                              : 'transparent',
-                                            color: active ? '#F2D492' : 'var(--text-primary)',
-                                          }}
-                                        >
-                                          <div>
-                                            <div className="font-semibold">{p.name}</div>
-                                            <div className="text-[10px] opacity-60">{p.desc}</div>
-                                          </div>
-                                          {active && <span className="font-bold">✓</span>}
-                                        </button>
-                                      );
-                                    })}
-                                  </motion.div>
+                                    全部设置
+                                  </button>
                                 )}
-                              </AnimatePresence>
-                            </div>
+                              </div>
+                              {(asset.category === 'crypto'
+                                ? CRYPTO_KLINE_PROVIDERS
+                                : STOCK_KLINE_PROVIDERS
+                              ).map((p) => {
+                                const active =
+                                  asset.category === 'crypto'
+                                    ? klineSources.cryptoSource === p.id
+                                    : klineSources.stockSource === p.id;
+                                return (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() => {
+                                      if (onUpdateKlineSources) {
+                                        onUpdateKlineSources(
+                                          asset.category === 'crypto'
+                                            ? {
+                                                ...klineSources,
+                                                cryptoSource:
+                                                  p.id as KlineSourceConfig['cryptoSource'],
+                                              }
+                                            : {
+                                                ...klineSources,
+                                                stockSource:
+                                                  p.id as KlineSourceConfig['stockSource'],
+                                              }
+                                        );
+                                      }
+                                      setSourceMenuOpen(false);
+                                    }}
+                                    className="w-full flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs cursor-pointer hover:bg-white/10"
+                                    style={{
+                                      background: active
+                                        ? 'rgba(242, 212, 146, 0.16)'
+                                        : 'transparent',
+                                      color: active ? '#F2D492' : 'var(--text-primary)',
+                                    }}
+                                  >
+                                    <div>
+                                      <div className="font-semibold">{p.name}</div>
+                                      <div className="text-[10px] opacity-60">{p.desc}</div>
+                                    </div>
+                                    {active && <span className="font-bold">✓</span>}
+                                  </button>
+                                );
+                              })}
+                            </LiquidPopover>
 
                             <button
                               type="button"
@@ -707,31 +725,48 @@ export function AssetDetailSheet({
                         </div>
                       </div>
 
-                      {/* Complete Concrete Metrics Grid (all specific data lives in secondary window) */}
+                      {/* Complete Concrete Metrics Grid with Floating-UI Quant Term Tooltips */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums text-xs">
                         {[
                           { label: '24h 最高', val: fp(asset.high24h) },
                           { label: '24h 最低', val: fp(asset.low24h) },
                           { label: '24h 成交额', val: fc(asset.volume24h) },
                           { label: '总市值', val: fc(asset.marketCap) },
-                          { label: 'RSI (14)', val: aiAdvice.indicators.rsi14.toFixed(1) },
-                          { label: 'VWAP 均价', val: fp(aiAdvice.indicators.vwap) },
+                          {
+                            label: 'RSI (14)',
+                            val: aiAdvice.indicators.rsi14.toFixed(1),
+                            tip: '相对强弱指标：>70 偏超买，<30 偏超卖，用于判断短线动量是否过热。',
+                          },
+                          {
+                            label: 'VWAP 均价',
+                            val: fp(aiAdvice.indicators.vwap),
+                            tip: '成交量加权均价：机构常用成本基准线，现价位于 VWAP 上方通常说明买方占优。',
+                          },
                           {
                             label: asset.category === 'stock' ? '市盈率 PE / Beta' : '永续资金费率',
                             val:
                               asset.category === 'stock'
                                 ? `${asset.peRatio?.toFixed(1) ?? '--'}x / ${asset.beta?.toFixed(2) ?? '--'}`
                                 : `${((asset.fundingRate ?? 0) * 100).toFixed(3)}%`,
+                            tip:
+                              asset.category === 'stock'
+                                ? 'PE 衡量估值倍数；Beta 衡量相对标普 500 的波动弹性（>1 波动更大）。'
+                                : '正值代表多头向空头付费（市场偏多拥挤），负值代表空头向多头付费。',
                           },
                           {
                             label: '30D 隐含波动率',
                             val: `${asset.iv30d.toFixed(1)}%`,
+                            tip: '期权市场对未来 30 天年化波动幅度的预期，数值越高代表潜在振幅与风险越大。',
                           },
                         ].map((m) => (
                           <div key={m.label} className="overcast-group px-3.5 py-2.5">
-                            <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-                              {m.label}
-                            </div>
+                            {'tip' in m && m.tip ? (
+                              <QuantTermTooltip label={m.label} explanation={m.tip} />
+                            ) : (
+                              <div className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
+                                {m.label}
+                              </div>
+                            )}
                             <div className="mt-0.5 font-bold">{m.val}</div>
                           </div>
                         ))}

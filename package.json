@@ -11,6 +11,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@floating-ui/react": "^0.27.20",
+    "@number-flow/react": "^0.6.2",
     "3d-force-graph": "^1.77.0",
     "ccxt": "^4.4.48",
     "cors": "^2.8.5",
@@ -24,6 +29,7 @@
     "plotly.js-gl3d-dist-min": "^2.35.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "sonner": "^2.0.8",
     "three": "^0.172.0",
     "uplot": "^1.6.31"
   },

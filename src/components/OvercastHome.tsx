@@ -1,10 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import NumberFlow from '@number-flow/react';
+import {
+  DndContext,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  horizontalListSortingStrategy,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import {
   Activity,
   CandlestickChart,
   Check,
   Compass,
+  GripHorizontal,
   Layers,
   Plus,
   Search,
@@ -23,6 +41,7 @@ import {
   type CurrencyCode,
 } from '../utils/currency';
 import { IOS_SOFT_SPRING, IOS_SPRING } from './LiquidGlass';
+import { LiquidPopover } from './LiquidFloating';
 import { getMoodFromChange, MOOD_PALETTES, type MarketSkyMood } from './OvercastAtmosphere';
 import { LiveBlurredChart } from './LiveBlurredChart';
 import { Sparkline } from './Sparkline';
@@ -43,8 +62,192 @@ interface Props {
   onSelectTab: (tab: OvercastViewTab) => void;
   onChangeCurrency: (code: CurrencyCode) => void;
   onToggleWatchlist: (symbol: string) => void;
+  onReorderWatchlist: (nextOrder: string[]) => void;
   onFocusHero: (asset: AssetSummary) => void;
   onOpenDetail: (asset: AssetSummary) => void;
+}
+
+interface SortablePillProps {
+  item: AssetSummary;
+  idx: number;
+  isHero: boolean;
+  editMode: boolean;
+  canDelete: boolean;
+  currency: CurrencyCode;
+  fxRates: Record<CurrencyCode, number>;
+  onDelete: (symbol: string) => void;
+  onPressStart: (x: number, y: number) => void;
+  onPressMove: (x: number, y: number) => void;
+  onPressEnd: () => void;
+  onCardClick: () => void;
+}
+
+function SortableWatchlistPill({
+  item,
+  idx,
+  isHero,
+  editMode,
+  canDelete,
+  currency,
+  fxRates,
+  onDelete,
+  onPressStart,
+  onPressMove,
+  onPressEnd,
+  onCardClick,
+}: SortablePillProps) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id: item.symbol,
+    disabled: !editMode,
+  });
+
+  const itemMood = getMoodFromChange(item.changePercent24h);
+  const itemAccent = MOOD_PALETTES[itemMood].accent;
+  const positive = item.changePercent24h >= 0;
+
+  return (
+    <motion.div
+      ref={setNodeRef}
+      layout={!isDragging}
+      initial={{ opacity: 0, scale: 0.72 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{
+        opacity: 0,
+        scale: 0.42,
+        y: -16,
+        filter: 'blur(8px)',
+        transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] },
+      }}
+      transition={IOS_SPRING}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        zIndex: isDragging ? 40 : 1,
+        opacity: isDragging ? 0.92 : 1,
+      }}
+      className="relative shrink-0 snap-start"
+      {...(editMode ? { ...attributes, ...listeners } : {})}
+    >
+      <div
+        className={
+          editMode && !isDragging
+            ? idx % 2 === 0
+              ? 'ios-jiggle-a'
+              : 'ios-jiggle-b'
+            : ''
+        }
+      >
+        <AnimatePresence>
+          {editMode && canDelete && (
+            <motion.button
+              type="button"
+              aria-label={`删除自选 ${item.zhName}`}
+              initial={{ opacity: 0, scale: 0.25 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.25 }}
+              transition={IOS_SPRING}
+              whileTap={{ scale: 0.82 }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(item.symbol);
+              }}
+              className="absolute -top-2 -right-2 z-20 flex h-6 w-6 items-center justify-center rounded-full bg-neutral-200/95 text-neutral-900 shadow-lg border border-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5 stroke-[2.6]" />
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        <motion.button
+          type="button"
+          whileHover={!editMode ? { y: -3 } : undefined}
+          whileTap={!editMode ? { scale: 0.94 } : undefined}
+          transition={IOS_SPRING}
+          onPointerDown={(e) => {
+            if (!editMode) onPressStart(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (!editMode) onPressMove(e.clientX, e.clientY);
+          }}
+          onPointerUp={onPressEnd}
+          onPointerLeave={onPressEnd}
+          onPointerCancel={onPressEnd}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={onCardClick}
+          className={`overcast-pill-card w-[86px] h-[152px] rounded-[30px] flex flex-col items-center justify-between py-4 px-2.5 select-none ${
+            editMode ? 'cursor-grab active:cursor-grabbing touch-none' : 'cursor-pointer'
+          }`}
+          style={{
+            borderColor:
+              isDragging
+                ? '#F2D492'
+                : isHero && !editMode
+                  ? itemAccent
+                  : undefined,
+            boxShadow: isDragging
+              ? '0 20px 38px -10px rgba(0,0,0,0.8), 0 0 0 1.5px #F2D492'
+              : isHero && !editMode
+                ? `0 0 0 1px ${itemAccent}, 0 14px 30px -10px rgba(0,0,0,0.65)`
+                : undefined,
+          }}
+        >
+          <div className="flex flex-col items-center min-w-0 w-full">
+            {editMode && (
+              <GripHorizontal className="h-3 w-3 mb-0.5 text-[#F2D492]/80" />
+            )}
+            <span
+              className="text-[13px] font-semibold tracking-tight truncate max-w-full"
+              style={{
+                color: isHero ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              {item.displaySymbol}
+            </span>
+            <span
+              className="mt-0.5 text-[10px] truncate max-w-full"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              {item.zhName}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-center">
+            <Sparkline
+              data={item.sparkline}
+              positive={positive}
+              width={56}
+              height={28}
+            />
+          </div>
+
+          <div className="flex flex-col items-center tabular-nums">
+            <span
+              className="text-[13px] font-semibold leading-none"
+              style={{
+                color: positive ? 'var(--signal-bull)' : 'var(--signal-bear)',
+              }}
+            >
+              {formatPct(item.changePercent24h)}
+            </span>
+            <span
+              className="mt-1 text-[10px] truncate max-w-[74px]"
+              style={{ color: 'var(--text-tertiary)' }}
+            >
+              {formatMoney(item.price, currency, fxRates)}
+            </span>
+          </div>
+        </motion.button>
+      </div>
+    </motion.div>
+  );
 }
 
 function QuantTrendGlyph({
@@ -82,6 +285,7 @@ export function OvercastHome({
   onSelectTab,
   onChangeCurrency,
   onToggleWatchlist,
+  onReorderWatchlist,
   onFocusHero,
   onOpenDetail,
 }: Props) {
@@ -127,10 +331,27 @@ export function OvercastHome({
     : 'fog';
   const palette = MOOD_PALETTES[heroMood];
 
-  const watchlistAssets = useMemo(
-    () => assets.filter((a) => watchlist.includes(a.symbol)),
-    [assets, watchlist]
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 70, tolerance: 6 } })
   );
+
+  // Preserve the exact user-dragged watchlist order
+  const watchlistAssets = useMemo(() => {
+    const bySym = new Map(assets.map((a) => [a.symbol, a]));
+    return watchlist
+      .map((sym) => bySym.get(sym))
+      .filter((a): a is AssetSummary => Boolean(a));
+  }, [assets, watchlist]);
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = watchlist.indexOf(String(active.id));
+    const newIndex = watchlist.indexOf(String(over.id));
+    if (oldIndex === -1 || newIndex === -1) return;
+    onReorderWatchlist(arrayMove(watchlist, oldIndex, newIndex));
+  };
 
   // Search-only results for adding to Watchlist (never shows unsolicited suggestions when empty!)
   const addSearchResults = useMemo(() => {
@@ -258,6 +479,20 @@ export function OvercastHome({
     }
   };
 
+  const curMeta = getCurrencyMeta(currency);
+  const heroConvertedPrice = useMemo(() => {
+    if (!heroAsset) return 0;
+    const rate = fxRates[currency] ?? curMeta.defaultRate;
+    return heroAsset.price * rate;
+  }, [heroAsset, currency, fxRates, curMeta.defaultRate]);
+
+  const heroFractionDigits = useMemo(() => {
+    if (curMeta.code === 'JPY' || heroConvertedPrice >= 10000) return 0;
+    if (heroConvertedPrice >= 1000) return 1;
+    if (heroConvertedPrice >= 1) return 2;
+    return 4;
+  }, [curMeta.code, heroConvertedPrice]);
+
   const heroBigNumeral = useMemo(() => {
     if (!heroAsset) return '--';
     return formatHeroNumeral(heroAsset.price, currency, fxRates);
@@ -271,8 +506,6 @@ export function OvercastHome({
         : heroBigNumeral.length <= 8
           ? 'text-[96px] sm:text-[128px]'
           : 'text-[76px] sm:text-[106px]';
-
-  const curMeta = getCurrencyMeta(currency);
 
   const heroPositive = (heroAsset?.changePercent24h ?? 0) >= 0;
   const heroFlash = heroAsset ? tickFlash[heroAsset.symbol] : undefined;
@@ -375,100 +608,92 @@ export function OvercastHome({
               accentColor={palette.accent}
             />
 
-            {/* Top Z-10 Layer: Monumental iOS 27 Liquid Glass Price + Top-Right Currency Switcher */}
+            {/* Top Z-10 Layer: Monumental iOS 27 Rolling NumberFlow Price + Floating-UI Currency Switcher */}
             <div className="relative z-10 inline-flex items-start justify-center max-w-full">
               <motion.button
                 type="button"
-                key={heroAsset.symbol + currency}
-                initial={{ opacity: 0, scale: 0.94, y: 6 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
                 whileTap={{ scale: 0.96 }}
                 transition={IOS_SOFT_SPRING}
                 title="点击价格打开二级详细数据窗口"
                 className="inline-flex items-start justify-center cursor-pointer bg-transparent border-0"
               >
-                <span
-                  className={`overcast-hero-numeral ${heroFontSizeClass} tracking-tight rounded-2xl px-1 ${
+                <NumberFlow
+                  value={heroConvertedPrice}
+                  format={{
+                    minimumFractionDigits: heroFractionDigits,
+                    maximumFractionDigits: heroFractionDigits,
+                  }}
+                  transformTiming={{ duration: 520, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }}
+                  spinTiming={{ duration: 520, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }}
+                  className={`hero-number-flow ${heroFontSizeClass} tracking-tight rounded-2xl px-1 ${
                     heroFlash === 'up'
                       ? 'tick-up'
                       : heroFlash === 'down'
                         ? 'tick-down'
                         : ''
                   }`}
-                >
-                  {heroBigNumeral}
-                </span>
+                />
               </motion.button>
 
-              {/* Interactive Currency Ring Badge at Top-Right of Price */}
-              <div className="relative ml-1.5 mt-1 shrink-0 z-30">
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.88 }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setCurrencyMenuOpen((v) => !v);
-                  }}
-                  aria-label="切换显示货币"
-                  title={`当前货币：${curMeta.zhName} (${curMeta.code})，点击切换`}
-                  className="liquid-glass flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border-[1.8px] text-[11px] font-semibold cursor-pointer transition-all"
-                  style={{
-                    borderColor: currencyMenuOpen ? '#F2D492' : 'var(--text-primary)',
-                    color: currencyMenuOpen ? '#F2D492' : 'var(--text-primary)',
-                  }}
-                >
-                  {curMeta.badge}
-                </motion.button>
-
-                {/* Floating Liquid Glass Currency Picker Popover */}
-                <AnimatePresence>
-                  {currencyMenuOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -6, scale: 0.92 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -6, scale: 0.92 }}
-                      transition={IOS_SPRING}
-                      onClick={(e) => e.stopPropagation()}
-                      className="liquid-glass-strong absolute right-0 top-11 z-40 w-[196px] rounded-[22px] p-1.5 text-left shadow-2xl"
+              {/* Floating-UI Smart Viewport-Aware Currency Ring Switcher */}
+              <div className="ml-1.5 mt-1 shrink-0 z-30">
+                <LiquidPopover
+                  open={currencyMenuOpen}
+                  onOpenChange={setCurrencyMenuOpen}
+                  placement="bottom-end"
+                  className="w-[198px] p-1.5 text-left"
+                  trigger={
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.88 }}
+                      aria-label="切换显示货币"
+                      title={`当前货币：${curMeta.zhName} (${curMeta.code})，点击切换`}
+                      className="liquid-glass flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border-[1.8px] text-[11px] font-semibold cursor-pointer transition-all"
+                      style={{
+                        borderColor: currencyMenuOpen ? '#F2D492' : 'var(--text-primary)',
+                        color: currencyMenuOpen ? '#F2D492' : 'var(--text-primary)',
+                      }}
                     >
-                      <div
-                        className="flex items-center justify-between px-2.5 py-1.5 text-[10px]"
-                        style={{ color: 'var(--text-tertiary)' }}
+                      {curMeta.badge}
+                    </motion.button>
+                  }
+                >
+                  <div
+                    className="flex items-center justify-between px-2.5 py-1.5 text-[10px]"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    <span>切换计价货币</span>
+                    <span className="text-[#6EE7A8]">{fxLive ? '实时汇率' : '参考汇率'}</span>
+                  </div>
+                  {CURRENCIES.map((c) => {
+                    const active = c.code === currency;
+                    const r = fxRates[c.code] ?? c.defaultRate;
+                    return (
+                      <button
+                        key={c.code}
+                        type="button"
+                        onClick={() => {
+                          onChangeCurrency(c.code);
+                          setCurrencyMenuOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between gap-2 rounded-2xl px-2.5 py-2 text-xs cursor-pointer transition-colors hover:bg-white/10"
+                        style={{
+                          background: active ? 'rgba(242, 212, 146, 0.16)' : 'transparent',
+                          color: active ? '#F2D492' : 'var(--text-primary)',
+                        }}
                       >
-                        <span>切换计价货币</span>
-                        <span className="text-[#6EE7A8]">{fxLive ? '实时汇率' : '参考汇率'}</span>
-                      </div>
-                      {CURRENCIES.map((c) => {
-                        const active = c.code === currency;
-                        const r = fxRates[c.code] ?? c.defaultRate;
-                        return (
-                          <button
-                            key={c.code}
-                            type="button"
-                            onClick={() => {
-                              onChangeCurrency(c.code);
-                              setCurrencyMenuOpen(false);
-                            }}
-                            className="w-full flex items-center justify-between gap-2 rounded-2xl px-2.5 py-2 text-xs cursor-pointer transition-colors hover:bg-white/10"
-                            style={{
-                              background: active ? 'rgba(242, 212, 146, 0.16)' : 'transparent',
-                              color: active ? '#F2D492' : 'var(--text-primary)',
-                            }}
-                          >
-                            <div className="flex items-center gap-2">
-                              <span className="w-5 text-center font-bold">{c.symbol}</span>
-                              <span className="font-medium">{c.zhName}</span>
-                              <span className="text-[10px] opacity-60">{c.code}</span>
-                            </div>
-                            <span className="text-[10px] tabular-nums opacity-70">
-                              {c.code === 'USD' ? '1.00' : r.toFixed(c.code === 'JPY' ? 1 : 2)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 text-center font-bold">{c.symbol}</span>
+                          <span className="font-medium">{c.zhName}</span>
+                          <span className="text-[10px] opacity-60">{c.code}</span>
+                        </div>
+                        <span className="text-[10px] tabular-nums opacity-70">
+                          {c.code === 'USD' ? '1.00' : r.toFixed(c.code === 'JPY' ? 1 : 2)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </LiquidPopover>
               </div>
             </div>
           </div>
@@ -491,14 +716,19 @@ export function OvercastHome({
             <span style={{ color: 'var(--text-secondary)' }}>
               {heroAsset.aiSignal.label}
             </span>
-            <span
+            <NumberFlow
+              value={heroAsset.changePercent24h / 100}
+              format={{
+                style: 'percent',
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+                signDisplay: 'always',
+              }}
               className="font-semibold"
               style={{
                 color: heroPositive ? 'var(--signal-bull)' : 'var(--signal-bear)',
               }}
-            >
-              {formatPct(heroAsset.changePercent24h)}
-            </span>
+            />
           </button>
         </section>
       )}
@@ -732,144 +962,47 @@ export function OvercastHome({
                 }}
                 className="flex w-max gap-3"
               >
-                <AnimatePresence mode="popLayout">
-                  {visiblePills.map((item, idx) => {
-                    const itemMood = getMoodFromChange(item.changePercent24h);
-                    const itemAccent = MOOD_PALETTES[itemMood].accent;
-                    const isHero = heroAsset?.symbol === item.symbol;
-                    const positive = item.changePercent24h >= 0;
-                    const canDelete = watchlist.length > 1;
-
-                    return (
-                      <motion.div
-                        key={item.symbol}
-                        layout
-                        initial={{ opacity: 0, scale: 0.72 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{
-                          opacity: 0,
-                          scale: 0.42,
-                          y: -16,
-                          filter: 'blur(8px)',
-                          transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] },
-                        }}
-                        transition={IOS_SPRING}
-                        className="relative shrink-0 snap-start"
-                      >
-                        <div
-                          className={
-                            editMode
-                              ? idx % 2 === 0
-                                ? 'ios-jiggle-a'
-                                : 'ios-jiggle-b'
-                              : ''
-                          }
-                        >
-                          <AnimatePresence>
-                            {editMode && canDelete && (
-                              <motion.button
-                                type="button"
-                                aria-label={`删除自选 ${item.zhName}`}
-                                initial={{ opacity: 0, scale: 0.25 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.25 }}
-                                transition={IOS_SPRING}
-                                whileTap={{ scale: 0.82 }}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleWatchlist(item.symbol);
-                                }}
-                                className="absolute -top-2 -right-2 z-20 flex h-6 w-6 items-center justify-center rounded-full bg-neutral-200/95 text-neutral-900 shadow-lg border border-white cursor-pointer"
-                              >
-                                <X className="h-3.5 w-3.5 stroke-[2.6]" />
-                              </motion.button>
-                            )}
-                          </AnimatePresence>
-
-                          <motion.button
-                            type="button"
-                            whileHover={!editMode ? { y: -3 } : undefined}
-                            whileTap={!editMode ? { scale: 0.94 } : undefined}
-                            transition={IOS_SPRING}
-                            onPointerDown={(e) => startLongPress(e.clientX, e.clientY)}
-                            onPointerMove={(e) => moveLongPress(e.clientX, e.clientY)}
-                            onPointerUp={cancelLongPress}
-                            onPointerLeave={cancelLongPress}
-                            onPointerCancel={cancelLongPress}
-                            onContextMenu={(e) => e.preventDefault()}
-                            onClick={() => {
-                              if (longPressTriggeredRef.current) {
-                                longPressTriggeredRef.current = false;
-                                return;
-                              }
-                              if (editMode) return;
-                              if (isHero) {
-                                onOpenDetail(item);
-                              } else {
-                                onFocusHero(item);
-                              }
-                            }}
-                            className="overcast-pill-card w-[86px] h-[152px] rounded-[30px] flex flex-col items-center justify-between py-4 px-2.5 cursor-pointer select-none"
-                            style={{
-                              borderColor: isHero && !editMode ? itemAccent : undefined,
-                              boxShadow:
-                                isHero && !editMode
-                                  ? `0 0 0 1px ${itemAccent}, 0 14px 30px -10px rgba(0,0,0,0.65)`
-                                  : undefined,
-                            }}
-                          >
-                            <div className="flex flex-col items-center min-w-0 w-full">
-                              <span
-                                className="text-[13px] font-semibold tracking-tight truncate max-w-full"
-                                style={{
-                                  color: isHero
-                                    ? 'var(--text-primary)'
-                                    : 'var(--text-secondary)',
-                                }}
-                              >
-                                {item.displaySymbol}
-                              </span>
-                              <span
-                                className="mt-0.5 text-[10px] truncate max-w-full"
-                                style={{ color: 'var(--text-tertiary)' }}
-                              >
-                                {item.zhName}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center justify-center">
-                              <Sparkline
-                                data={item.sparkline}
-                                positive={positive}
-                                width={56}
-                                height={28}
-                              />
-                            </div>
-
-                            <div className="flex flex-col items-center tabular-nums">
-                              <span
-                                className="text-[13px] font-semibold leading-none"
-                                style={{
-                                  color: positive
-                                    ? 'var(--signal-bull)'
-                                    : 'var(--signal-bear)',
-                                }}
-                              >
-                                {formatPct(item.changePercent24h)}
-                              </span>
-                              <span
-                                className="mt-1 text-[10px] truncate max-w-[74px]"
-                                style={{ color: 'var(--text-tertiary)' }}
-                              >
-                                {formatMoney(item.price, currency, fxRates)}
-                              </span>
-                            </div>
-                          </motion.button>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={handleDragEnd}
+                >
+                  <SortableContext
+                    items={visiblePills.map((p) => p.symbol)}
+                    strategy={horizontalListSortingStrategy}
+                  >
+                    <AnimatePresence mode="popLayout">
+                      {visiblePills.map((item, idx) => (
+                        <SortableWatchlistPill
+                          key={item.symbol}
+                          item={item}
+                          idx={idx}
+                          isHero={heroAsset?.symbol === item.symbol}
+                          editMode={editMode}
+                          canDelete={watchlist.length > 1}
+                          currency={currency}
+                          fxRates={fxRates}
+                          onDelete={onToggleWatchlist}
+                          onPressStart={startLongPress}
+                          onPressMove={moveLongPress}
+                          onPressEnd={cancelLongPress}
+                          onCardClick={() => {
+                            if (longPressTriggeredRef.current) {
+                              longPressTriggeredRef.current = false;
+                              return;
+                            }
+                            if (editMode) return;
+                            if (heroAsset?.symbol === item.symbol) {
+                              onOpenDetail(item);
+                            } else {
+                              onFocusHero(item);
+                            }
+                          }}
+                        />
+                      ))}
+                    </AnimatePresence>
+                  </SortableContext>
+                </DndContext>
 
                 {/* '+' Card — opens clean Search-to-Add box (no preset suggestions) */}
                 <motion.button

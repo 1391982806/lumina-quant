@@ -301,6 +301,46 @@ body,
   animation: tickPulseDown 0.65s ease-out;
 }
 
+/* NumberFlow monumental iOS 27 typography (Shadow-DOM safe) */
+.hero-number-flow {
+  font-family: ui-rounded, "SF Pro Rounded", "SF Pro Display", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  font-weight: 200;
+  letter-spacing: -0.048em;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+  transform: scaleY(1.12);
+  transform-origin: center center;
+  color: rgba(252, 254, 255, 0.96);
+  filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.52)) drop-shadow(0 2px 14px rgba(255, 255, 255, 0.16));
+  --number-flow-char-height: 0.92em;
+}
+
+[data-theme="light"] .hero-number-flow {
+  color: rgba(16, 24, 40, 0.94);
+  filter: drop-shadow(0 6px 20px rgba(24, 42, 76, 0.12));
+}
+
+/* Sonner iOS 27 Liquid Glass Toast */
+[data-sonner-toast].lumina-glass-toast {
+  background: var(--glass-bg-strong) !important;
+  backdrop-filter: blur(36px) saturate(210%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(210%) !important;
+  border: 1px solid var(--glass-border-top) !important;
+  color: var(--text-primary) !important;
+  border-radius: 999px !important;
+  padding: 10px 16px !important;
+  box-shadow: 0 18px 42px -10px rgba(0, 0, 0, 0.58), inset 0 1px 0.8px rgba(255, 255, 255, 0.28) !important;
+  font-size: 12px !important;
+}
+
+[data-sonner-toast].lumina-glass-toast [data-button] {
+  background: linear-gradient(135deg, #F5DC9F 0%, #EAB875 100%) !important;
+  color: #11151E !important;
+  border-radius: 999px !important;
+  font-weight: 600 !important;
+  padding: 4px 10px !important;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
