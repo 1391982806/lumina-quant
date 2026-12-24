@@ -1,0 +1,46 @@
+{
+  "name": "lumina-quant",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,magenta \"tsx watch server/index.ts\" \"vite\"",
+    "dev:web": "vite",
+    "dev:api": "tsx watch server/index.ts",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "3d-force-graph": "^1.77.0",
+    "ccxt": "^4.4.48",
+    "cors": "^2.8.5",
+    "d3": "^7.9.0",
+    "echarts": "^5.6.0",
+    "express": "^4.21.2",
+    "framer-motion": "^12.0.6",
+    "klinecharts": "^9.8.12",
+    "lightweight-charts": "^4.2.3",
+    "lucide-react": "^0.475.0",
+    "plotly.js-gl3d-dist-min": "^2.35.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.172.0",
+    "uplot": "^1.6.31"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.6",
+    "@types/cors": "^2.8.17",
+    "@types/d3": "^7.4.3",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.13.1",
+    "@types/react": "^19.0.6",
+    "@types/react-dom": "^19.0.3",
+    "@types/three": "^0.172.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "tailwindcss": "^4.0.6",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

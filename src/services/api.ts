@@ -1,0 +1,345 @@
+import type {
+  AIChatMode,
+  AIQuantAdvice,
+  AssetMicrostructure,
+  AssetSummary,
+  CandlePoint,
+  CryptoKlineSource,
+  KlineSourceConfig,
+  LLMConfig,
+  StockKlineSource,
+} from '../types/market';
+
+export interface SecFilingItem {
+  id: string;
+  symbol: string;
+  zhName: string;
+  form: string;
+  formLabel: string;
+  filingDate: string;
+  description: string;
+  url: string;
+  isLiveSec: boolean;
+  aiVerdict: {
+    sentiment: 'BULL' | 'NEUTRAL' | 'BEAR';
+    label: string;
+    score: number;
+    analysis: string;
+  };
+}
+
+export interface InstitutionalHolder {
+  name: string;
+  zhRole: string;
+  sharesPct: number;
+  qoqChangePct: number;
+  valueBillions: number;
+}
+
+export interface SecIntelPayload {
+  symbol: string;
+  cik: string;
+  isLiveSec: boolean;
+  filings: SecFilingItem[];
+  holders13F: InstitutionalHolder[];
+  insiderSummary: {
+    recentForm4Count: number;
+    netSignal: '偏多增持' | '常规计划减持' | '中性平衡';
+    aiTakeaway: string;
+  };
+}
+
+export interface AssetDetailPayload {
+  asset: AssetSummary;
+  interval: string;
+  klinesLive: boolean;
+  klineSourceUsed?: string;
+  klineSourceLabel?: string;
+  klineFallbackFrom?: string;
+  candles: CandlePoint[];
+  microstructure: AssetMicrostructure;
+  aiAdvice: AIQuantAdvice;
+  secIntel?: SecIntelPayload | null;
+}
+
+export const CRYPTO_KLINE_PROVIDERS: Array<{
+  id: CryptoKlineSource;
+  name: string;
+  badge: string;
+  desc: string;
+}> = [
+  { id: 'binance', name: 'Binance 币安', badge: 'Binance', desc: '官方公共现货源 · 全球深度最优' },
+  { id: 'coinbase', name: 'Coinbase', badge: 'Coinbase', desc: '美股上市合规所 · USD 机构报价' },
+  { id: 'kraken', name: 'Kraken', badge: 'Kraken', desc: '欧美老牌合规现货 · 历史数据稳健' },
+  { id: 'kucoin', name: 'KuCoin 库币', badge: 'KuCoin', desc: '全球多币种公开现货直连' },
+  { id: 'bitstamp', name: 'Bitstamp', badge: 'Bitstamp', desc: '欧洲悠久合规所 · 纯净现货源' },
+];
+
+export const STOCK_KLINE_PROVIDERS: Array<{
+  id: StockKlineSource;
+  name: string;
+  badge: string;
+  desc: string;
+}> = [
+  { id: 'yahoo', name: 'Yahoo Finance', badge: 'Yahoo / OpenBB', desc: 'OpenBB 兼容全球美股全周期源' },
+  { id: 'eastmoney', name: '东方财富美股', badge: '东方财富', desc: '低延迟直连复权分时与日周 K 线' },
+  { id: 'nasdaq', name: 'Nasdaq 官网', badge: 'Nasdaq', desc: '纳斯达克交易所公开日内分时源' },
+];
+
+export async function fetchMarkets(): Promise<{
+  markets: AssetSummary[];
+  updatedAt: string;
+}> {
+  const res = await fetch('/api/markets');
+  if (!res.ok) throw new Error(`Failed to fetch markets (${res.status})`);
+  return (await res.json()) as { markets: AssetSummary[]; updatedAt: string };
+}
+
+function buildSourceQuery(sources?: KlineSourceConfig): string {
+  if (!sources) return '';
+  return `&cryptoSource=${encodeURIComponent(sources.cryptoSource)}&stockSource=${encodeURIComponent(sources.stockSource)}`;
+}
+
+export async function fetchAssetDetail(
+  symbol: string,
+  interval = '1h',
+  sources?: KlineSourceConfig
+): Promise<AssetDetailPayload> {
+  const res = await fetch(
+    `/api/asset/${encodeURIComponent(symbol)}/detail?interval=${encodeURIComponent(interval)}${buildSourceQuery(sources)}`
+  );
+  if (!res.ok) throw new Error(`Failed to fetch detail for ${symbol}`);
+  return (await res.json()) as AssetDetailPayload;
+}
+
+export async function fetchAssetKlines(
+  symbol: string,
+  interval = '1h',
+  sources?: KlineSourceConfig
+): Promise<{
+  candles: CandlePoint[];
+  live: boolean;
+  sourceUsed?: string;
+  sourceLabel?: string;
+  fallbackFrom?: string;
+}> {
+  const res = await fetch(
+    `/api/asset/${encodeURIComponent(symbol)}/klines?interval=${encodeURIComponent(interval)}${buildSourceQuery(sources)}`
+  );
+  if (!res.ok) throw new Error(`Failed to fetch klines for ${symbol}`);
+  return (await res.json()) as {
+    candles: CandlePoint[];
+    live: boolean;
+    sourceUsed?: string;
+    sourceLabel?: string;
+    fallbackFrom?: string;
+  };
+}
+
+export interface WatchlistNewsItem {
+  id: string;
+  symbol: string;
+  displaySymbol: string;
+  zhName: string;
+  category: 'stock' | 'crypto';
+  title: string;
+  source: string;
+  publishedAt: string;
+  url: string;
+  aiVerdict: {
+    sentiment: 'STRONG_BULL' | 'BULL' | 'NEUTRAL' | 'BEAR' | 'STRONG_BEAR';
+    label: string;
+    score: number;
+    horizon: '短线催化' | '中线逻辑' | '情绪扰动';
+    analysis: string;
+  };
+}
+
+export interface WatchlistNewsPayload {
+  items: WatchlistNewsItem[];
+  secFilings?: SecFilingItem[];
+  summary: {
+    total: number;
+    secCount?: number;
+    bullCount: number;
+    bearCount: number;
+    avgScore: number;
+  };
+  updatedAt: string;
+}
+
+import type { CurrencyCode } from '../utils/currency';
+
+export async function fetchFxRates(): Promise<{
+  rates: Record<CurrencyCode, number>;
+  live: boolean;
+  updatedAt: string;
+}> {
+  const res = await fetch('/api/fx-rates');
+  if (!res.ok) throw new Error(`Failed to fetch FX rates (${res.status})`);
+  return (await res.json()) as {
+    rates: Record<CurrencyCode, number>;
+    live: boolean;
+    updatedAt: string;
+  };
+}
+
+export async function fetchWatchlistNews(
+  symbols: string[]
+): Promise<WatchlistNewsPayload> {
+  const qs = symbols.length > 0 ? `?symbols=${encodeURIComponent(symbols.join(','))}` : '';
+  const res = await fetch(`/api/news${qs}`);
+  if (!res.ok) throw new Error(`Failed to fetch news (${res.status})`);
+  return (await res.json()) as WatchlistNewsPayload;
+}
+
+export interface BacktestTrade {
+  entryTime: number;
+  exitTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  pnlPct: number;
+  reason: '止盈触发' | '止损触发' | '信号平仓' | '期末平仓';
+}
+
+export interface BacktestResult {
+  symbol: string;
+  zhName: string;
+  prompt: string;
+  parsedRuleSummary: string;
+  strategyType: 'rsi_reversion' | 'ema_cross' | 'bollinger_bounce' | 'breakout' | 'macd_trend';
+  params: {
+    stopLossPct: number;
+    takeProfitPct: number;
+    initialCapital: number;
+    feeRateBps: number;
+  };
+  metrics: {
+    totalReturnPct: number;
+    buyHoldReturnPct: number;
+    alphaPct: number;
+    winRatePct: number;
+    maxDrawdownPct: number;
+    sharpeRatio: number;
+    profitFactor: number;
+    tradeCount: number;
+    finalEquity: number;
+    var95Pct: number;
+    kellyOptimalPct: number;
+  };
+  equityCurve: Array<{ time: number; equity: number; benchmark: number }>;
+  recentTrades: BacktestTrade[];
+  aiVerdict: string;
+}
+
+export async function runBacktest(
+  symbol: string,
+  prompt: string,
+  interval = '1h',
+  initialCapital = 10000
+): Promise<BacktestResult> {
+  const res = await fetch('/api/backtest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbol, prompt, interval, initialCapital }),
+  });
+  if (!res.ok) throw new Error(`Backtest failed (${res.status})`);
+  return (await res.json()) as BacktestResult;
+}
+
+export async function sendInvestmentChat(
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  watchlist: string[],
+  llmConfig: LLMConfig,
+  mode: AIChatMode = 'standard'
+): Promise<{
+  reply: string;
+  provider: string;
+  isCustomLLM: boolean;
+  warning?: string;
+}> {
+  const res = await fetch('/api/ai/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, watchlist, llmConfig, mode }),
+  });
+  if (!res.ok) throw new Error(`Chat failed (${res.status})`);
+  return (await res.json()) as {
+    reply: string;
+    provider: string;
+    isCustomLLM: boolean;
+    warning?: string;
+  };
+}
+
+export async function synthesizeAIAdvice(
+  symbol: string,
+  llmConfig?: LLMConfig
+): Promise<{ advice: AIQuantAdvice; llmWarning?: string }> {
+  const res = await fetch(`/api/asset/${encodeURIComponent(symbol)}/ai-synthesize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(
+      llmConfig?.enabled && llmConfig.apiKey
+        ? {
+            baseUrl: llmConfig.baseUrl,
+            apiKey: llmConfig.apiKey,
+            model: llmConfig.model,
+          }
+        : {}
+    ),
+  });
+  if (!res.ok) throw new Error(`AI synthesis failed (${res.status})`);
+  return (await res.json()) as { advice: AIQuantAdvice; llmWarning?: string };
+}
+
+/**
+ * Subscribe to real-time Binance Spot WebSocket mini-tickers for all crypto assets.
+ * Automatically fails gracefully if WebSocket is unavailable.
+ */
+export function connectBinanceTickerStream(
+  symbols: string[],
+  onTick: (symbol: string, price: number, changePct?: number) => void,
+  onStatus?: (connected: boolean) => void
+): () => void {
+  if (symbols.length === 0) return () => {};
+  const streams = symbols.map((s) => `${s.toLowerCase()}@ticker`).join('/');
+  let ws: WebSocket | null = null;
+  let closed = false;
+
+  try {
+    ws = new WebSocket(`wss://data-stream.binance.vision/stream?streams=${streams}`);
+    ws.onopen = () => onStatus?.(true);
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data as string) as {
+          data?: { s?: string; c?: string; P?: string };
+        };
+        const d = msg.data;
+        if (d?.s && d?.c) {
+          const price = Number(d.c);
+          const pct = d.P !== undefined ? Number(d.P) : undefined;
+          if (Number.isFinite(price) && price > 0) {
+            onTick(d.s, price, pct);
+          }
+        }
+      } catch {
+        // ignore malformed frame
+      }
+    };
+    ws.onerror = () => onStatus?.(false);
+    ws.onclose = () => onStatus?.(false);
+  } catch {
+    onStatus?.(false);
+  }
+
+  return () => {
+    closed = true;
+    if (ws && !closed) ws.close();
+    try {
+      ws?.close();
+    } catch {
+      // ignore
+    }
+  };
+}

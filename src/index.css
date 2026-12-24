@@ -1,0 +1,331 @@
+@import "tailwindcss";
+@import "uplot/dist/uPlot.min.css";
+
+:root,
+[data-theme="dark"] {
+  --bg-canvas: #040609;
+  --bg-card: rgba(255, 255, 255, 0.055);
+  --bg-card-hover: rgba(255, 255, 255, 0.09);
+  --bg-grouped: rgba(22, 24, 29, 0.72);
+  --bg-alert: rgba(66, 46, 50, 0.68);
+  --bg-alert-border: rgba(242, 166, 152, 0.24);
+
+  --text-primary: rgba(248, 250, 254, 0.96);
+  --text-secondary: rgba(220, 226, 238, 0.68);
+  --text-tertiary: rgba(196, 206, 224, 0.44);
+  --hairline: rgba(255, 255, 255, 0.09);
+
+  /* iOS 27 Liquid Glass over Overcast Immersive Sky */
+  --glass-bg: rgba(255, 255, 255, 0.068);
+  --glass-bg-strong: rgba(18, 22, 30, 0.72);
+  --glass-bg-sheet: rgba(11, 14, 21, 0.88);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-border-top: rgba(255, 255, 255, 0.28);
+  --glass-border-bottom: rgba(255, 255, 255, 0.05);
+  --glass-shadow:
+    0 18px 46px -14px rgba(0, 0, 0, 0.74),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.22);
+  --glass-pill-bg: rgba(255, 255, 255, 0.14);
+  --glass-pill-shadow:
+    0 8px 22px -6px rgba(0, 0, 0, 0.55),
+    inset 0 1px 1px rgba(255, 255, 255, 0.36);
+
+  /* Soft atmospheric Overcast tints */
+  --accent-warm: #f2d492;
+  --accent-peach: #f2b494;
+  --accent-mist: #a9c6f0;
+  --accent-orange: #f2c480;
+  --accent-orange-soft: rgba(242, 196, 128, 0.16);
+  --accent-liquid: #a9c6f0;
+  --accent-ai: #f2b494;
+  --accent-gold: #f2d492;
+  --signal-bull: #6ee7a8;
+  --signal-bull-soft: rgba(110, 231, 168, 0.15);
+  --signal-bear: #ff7b72;
+  --signal-bear-soft: rgba(255, 123, 114, 0.15);
+}
+
+[data-theme="light"] {
+  --bg-canvas: #eef2f7;
+  --bg-card: rgba(255, 255, 255, 0.62);
+  --bg-card-hover: rgba(255, 255, 255, 0.8);
+  --bg-grouped: rgba(255, 255, 255, 0.76);
+  --bg-alert: rgba(255, 236, 232, 0.82);
+  --bg-alert-border: rgba(217, 102, 82, 0.25);
+
+  --text-primary: rgba(16, 22, 34, 0.94);
+  --text-secondary: rgba(38, 48, 66, 0.68);
+  --text-tertiary: rgba(58, 70, 92, 0.46);
+  --hairline: rgba(20, 34, 60, 0.1);
+
+  --glass-bg: rgba(255, 255, 255, 0.58);
+  --glass-bg-strong: rgba(255, 255, 255, 0.78);
+  --glass-bg-sheet: rgba(246, 249, 253, 0.92);
+  --glass-border: rgba(255, 255, 255, 0.85);
+  --glass-border-top: rgba(255, 255, 255, 1);
+  --glass-border-bottom: rgba(30, 50, 86, 0.1);
+  --glass-shadow:
+    0 18px 40px -14px rgba(24, 42, 76, 0.16),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96);
+  --glass-pill-bg: rgba(255, 255, 255, 0.9);
+  --glass-pill-shadow:
+    0 6px 18px -4px rgba(24, 42, 76, 0.14),
+    inset 0 1.5px 1px rgba(255, 255, 255, 1);
+
+  --accent-warm: #c9861f;
+  --accent-peach: #c96844;
+  --accent-mist: #2d6bc4;
+  --accent-orange: #c97a22;
+  --accent-orange-soft: rgba(201, 122, 34, 0.14);
+  --accent-liquid: #2d6bc4;
+  --accent-ai: #c96844;
+  --accent-gold: #b87c12;
+  --signal-bull: #158f4d;
+  --signal-bull-soft: rgba(21, 143, 77, 0.13);
+  --signal-bear: #d63b36;
+  --signal-bear-soft: rgba(214, 59, 54, 0.13);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    "PingFang SC", "Hiragino Sans GB", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* iOS 27 Liquid Glass Display Numeral (SF Pro Rounded / Display optical glass finish) */
+.overcast-hero-numeral {
+  font-family:
+    ui-rounded, "SF Pro Rounded", "SF Pro Display", -apple-system, BlinkMacSystemFont,
+    "PingFang SC", sans-serif;
+  font-weight: 200;
+  letter-spacing: -0.045em;
+  line-height: 0.92;
+  font-variant-numeric: tabular-nums;
+  transform: scaleY(1.12);
+  transform-origin: center center;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(244, 248, 255, 0.92) 58%,
+    rgba(225, 236, 252, 0.76) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter:
+    drop-shadow(0 10px 30px rgba(0, 0, 0, 0.48))
+    drop-shadow(0 2px 14px rgba(255, 255, 255, 0.14));
+}
+
+[data-theme="light"] .overcast-hero-numeral {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 24, 40, 0.96) 0%,
+    rgba(32, 46, 72, 0.78) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 20px rgba(24, 42, 76, 0.1));
+}
+
+/* Overcast Translucent Frosted Modular Cards */
+.overcast-pill-card {
+  position: relative;
+  background: var(--bg-card);
+  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  border: 1px solid var(--glass-border);
+  border-top-color: var(--glass-border-top);
+  box-shadow:
+    0 12px 28px -12px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.16);
+  transition: background-color 0.22s ease, border-color 0.22s ease, transform 0.22s ease;
+}
+
+.overcast-row-card {
+  position: relative;
+  background: var(--bg-card);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  border: 1px solid var(--hairline);
+  border-top-color: rgba(255, 255, 255, 0.14);
+  border-radius: 22px;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.overcast-row-card:hover {
+  background: var(--bg-card-hover);
+}
+
+.overcast-alert-card {
+  background: var(--bg-alert);
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
+  border: 1px solid var(--bg-alert-border);
+  border-radius: 24px;
+  box-shadow: 0 14px 36px -14px rgba(0, 0, 0, 0.45);
+}
+
+.overcast-group {
+  background: var(--bg-grouped);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
+  overflow: hidden;
+}
+
+/* iOS 27 Liquid Glass Floating Surfaces */
+.liquid-glass {
+  position: relative;
+  background: var(--glass-bg);
+  backdrop-filter: blur(28px) saturate(185%) brightness(1.04);
+  -webkit-backdrop-filter: blur(28px) saturate(185%) brightness(1.04);
+  border: 1px solid var(--glass-border);
+  border-top-color: var(--glass-border-top);
+  border-bottom-color: var(--glass-border-bottom);
+  box-shadow: var(--glass-shadow);
+}
+
+.liquid-glass-strong {
+  position: relative;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(42px) saturate(210%) brightness(1.06);
+  -webkit-backdrop-filter: blur(42px) saturate(210%) brightness(1.06);
+  border: 1px solid var(--glass-border);
+  border-top-color: var(--glass-border-top);
+  border-bottom-color: var(--glass-border-bottom);
+  box-shadow: var(--glass-shadow);
+}
+
+.liquid-glass-sheet {
+  position: relative;
+  background: var(--glass-bg-sheet);
+  backdrop-filter: blur(50px) saturate(215%) brightness(1.04);
+  -webkit-backdrop-filter: blur(50px) saturate(215%) brightness(1.04);
+  border: 1px solid var(--glass-border);
+  border-top-color: var(--glass-border-top);
+  box-shadow:
+    0 28px 90px rgba(0, 0, 0, 0.72),
+    inset 0 1px 1px rgba(255, 255, 255, 0.28);
+}
+
+.liquid-pill-active {
+  background: var(--glass-pill-bg);
+  backdrop-filter: blur(20px) saturate(200%);
+  -webkit-backdrop-filter: blur(20px) saturate(200%);
+  border: 1px solid var(--glass-border-top);
+  box-shadow: var(--glass-pill-shadow);
+}
+
+.liquid-rim-glint::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.02) 34%,
+    transparent 65%,
+    rgba(242, 212, 146, 0.06) 100%
+  );
+}
+
+@keyframes tickPulseUp {
+  0% {
+    background-color: rgba(110, 231, 168, 0.22);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes tickPulseDown {
+  0% {
+    background-color: rgba(255, 123, 114, 0.22);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+/* Authentic iOS Home-Screen Jiggle Edit Mode */
+@keyframes iosJiggleA {
+  0% { transform: rotate(-1.6deg) translate3d(0, 0, 0); }
+  50% { transform: rotate(1.7deg) translate3d(0, -1px, 0); }
+  100% { transform: rotate(-1.6deg) translate3d(0, 0, 0); }
+}
+
+@keyframes iosJiggleB {
+  0% { transform: rotate(1.6deg) translate3d(0, -1px, 0); }
+  50% { transform: rotate(-1.7deg) translate3d(0, 0, 0); }
+  100% { transform: rotate(1.6deg) translate3d(0, -1px, 0); }
+}
+
+.ios-jiggle-a {
+  animation: iosJiggleA 0.27s ease-in-out infinite;
+}
+
+.ios-jiggle-b {
+  animation: iosJiggleB 0.29s ease-in-out infinite;
+  animation-delay: -0.11s;
+}
+
+.tick-up {
+  animation: tickPulseUp 0.65s ease-out;
+}
+
+.tick-down {
+  animation: tickPulseDown 0.65s ease-out;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(180, 195, 220, 0.22);
+  border-radius: 999px;
+}
+
+.uplot {
+  font-family: inherit !important;
+}
+.u-legend {
+  font-size: 11px !important;
+  color: var(--text-secondary) !important;
+  padding-top: 6px !important;
+}
