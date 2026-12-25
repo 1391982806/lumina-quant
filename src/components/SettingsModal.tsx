@@ -11,6 +11,8 @@ import {
   Palette,
   Send,
   Server,
+  ShieldCheck,
+  Smartphone,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -25,6 +27,14 @@ import {
   testApiConnection,
   testNtfyPushApi,
 } from '../services/api';
+import {
+  getNativePushStatus,
+  openAndroidBatterySettings,
+  openAndroidNotificationSettings,
+  startNativePushService,
+  stopNativePushService,
+  type NativePushStatus,
+} from '../services/nativePush';
 import { IOS_SPRING } from './LiquidGlass';
 
 interface Props {
@@ -57,9 +67,18 @@ export function SettingsModal({
   const [ntfyEnabled, setNtfyEnabled] = useState(true);
   const [activeAlertCount, setActiveAlertCount] = useState(0);
   const [testingNtfy, setTestingNtfy] = useState(false);
+  const [nativePush, setNativePush] = useState<NativePushStatus>({
+    supported: false,
+    permissionGranted: false,
+    serviceRunning: false,
+    enabled: false,
+    ignoringBatteryOptimizations: false,
+    serverUrl: '',
+  });
 
   useEffect(() => {
     if (!open) return;
+    getNativePushStatus().then(setNativePush).catch(() => {});
     fetchAlertsState()
       .then((res) => {
         setNtfyServer(res.config.serverUrl || 'https://ntfy.sh');
@@ -69,6 +88,22 @@ export function SettingsModal({
       })
       .catch(() => {});
   }, [open]);
+
+  const handleToggleNativePush = async (next: boolean) => {
+    if (next) {
+      const status = await startNativePushService(getApiBaseUrl() || 'http://198.185.149.152:3001');
+      setNativePush(status);
+      if (status.ok) {
+        toast.success('App 原生后台推送守护已开启');
+      } else {
+        toast.error('开启失败，请检查系统通知权限');
+      }
+    } else {
+      const status = await stopNativePushService();
+      setNativePush(status);
+      toast.info('已暂停 App 原生后台推送守护');
+    }
+  };
 
   const handleSaveNtfy = async () => {
     try {
@@ -95,9 +130,13 @@ export function SettingsModal({
       });
       const res = await testNtfyPushApi({ serverUrl: ntfyServer, topic: ntfyTopic });
       if (res.ok) {
-        toast.success(`测试推送已发出！请在手机 ntfy App 订阅「${ntfyTopic}」查看`);
+        if ((res.nativeClients ?? 0) > 0) {
+          toast.success('原生推送已从绿云发出！请查看手机顶部通知栏弹窗');
+        } else {
+          toast.success(`测试推送已发出！如用 ntfy 请订阅「${ntfyTopic}」`);
+        }
       } else {
-        toast.error(`推送失败：${res.error ?? '请检查网络'}`);
+        toast.error(`推送失败：${res.error ?? '请检查网络或开启原生守护'}`);
       }
     } catch {
       toast.error('发送测试推送失败');
@@ -122,6 +161,9 @@ export function SettingsModal({
     setTestingConn(false);
     if (res.ok) {
       toast.success(`绿云服务器连接成功（${res.latencyMs}ms）`);
+      if (nativePush.supported && nativePush.enabled && saved) {
+        startNativePushService(saved).then(setNativePush).catch(() => {});
+      }
       onApiBaseSaved?.();
     } else {
       toast.error(`已保存地址，但暂无法连通后端：${res.error ?? '请检查端口或防火墙'}`);
@@ -405,77 +447,149 @@ export function SettingsModal({
                 </div>
               </div>
 
-              {/* 3.5 24/7 GreenCloud ntfy Mobile Push Alerts */}
+              {/* 3.5 24/7 GreenCloud Native Android Push + Optional ntfy */}
               <div
-                className="rounded-2xl p-4 space-y-2.5"
+                className="rounded-2xl p-4 space-y-3"
                 style={{ background: 'rgba(255,255,255,0.05)' }}
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-sm font-semibold">
                     <Bell className="h-4 w-4 text-[#F2D492]" />
-                    <span>24h 绿云盯盘推送 (ntfy)</span>
+                    <span>24h 手机原生弹窗预警</span>
                   </div>
-                  <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={ntfyEnabled}
-                      onChange={(e) => setNtfyEnabled(e.target.checked)}
-                      className="accent-[#6EE7A8]"
-                    />
-                    <span>{activeAlertCount > 0 ? `监控 ${activeAlertCount} 条` : '启用'}</span>
-                  </label>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      nativePush.supported && nativePush.serviceRunning
+                        ? 'bg-[#6EE7A8]/15 text-[#6EE7A8]'
+                        : 'bg-white/10 text-[#F2D492]'
+                    }`}
+                  >
+                    {nativePush.supported
+                      ? nativePush.serviceRunning
+                        ? '原生守护运行中'
+                        : '原生守护未启动'
+                      : activeAlertCount > 0
+                        ? `监控 ${activeAlertCount} 条`
+                        : '安卓 APK 原生支持'}
+                  </span>
                 </div>
+
                 <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  手机装免费 <b>ntfy</b> App → 点「+」订阅下方专属频道名，绿云后端 24 小时盯盘，到价直接锁屏震动推送。
+                  无需安装第三方 App！Lumina Quant 直连你的绿云服务器 24 小时盯盘，标的触及目标价时直接由本 App 弹出系统锁屏/横幅通知。
                 </p>
 
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={ntfyTopic}
-                      onChange={(e) => setNtfyTopic(e.target.value)}
-                      placeholder="你的专属隐私频道名 (如 lumina-quant-xxxx)"
-                      className="flex-1 rounded-xl px-3 py-2 bg-white/8 border border-white/15 outline-none font-mono"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleCopyTopic}
-                      aria-label="复制频道名"
-                      className="liquid-glass flex h-9 w-9 shrink-0 items-center justify-center rounded-xl cursor-pointer"
-                    >
-                      <Copy className="h-3.5 w-3.5 text-[#F2D492]" />
-                    </button>
+                {nativePush.supported && (
+                  <div className="rounded-xl p-2.5 space-y-2 bg-white/5 border border-white/10 text-xs">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 font-medium">
+                        <Smartphone className="h-3.5 w-3.5 text-[#6EE7A8]" />
+                        <span>后台常驻推送守护</span>
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={nativePush.enabled && nativePush.serviceRunning}
+                          onChange={(e) => void handleToggleNativePush(e.target.checked)}
+                          className="accent-[#6EE7A8]"
+                        />
+                        <span>{nativePush.serviceRunning ? '已开启' : '已暂停'}</span>
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!nativePush.permissionGranted && (
+                        <button
+                          type="button"
+                          onClick={() => void openAndroidNotificationSettings()}
+                          className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold bg-[#F2D492]/20 text-[#F2D492] cursor-pointer"
+                        >
+                          开启系统通知权限
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void openAndroidBatterySettings()}
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium bg-white/10 hover:bg-white/15 cursor-pointer"
+                      >
+                        <ShieldCheck className="h-3 w-3 text-[#6EE7A8]" />
+                        <span>
+                          {nativePush.ignoringBatteryOptimizations
+                            ? '已设电池无限制 ✓'
+                            : '设置电池无限制（防杀后台）'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
-                  <input
-                    type="url"
-                    value={ntfyServer}
-                    onChange={(e) => setNtfyServer(e.target.value)}
-                    placeholder="https://ntfy.sh (或你的自建 ntfy 地址)"
-                    className="w-full rounded-xl px-3 py-2 bg-white/8 border border-white/15 outline-none"
-                  />
-                  <div className="flex items-center gap-2 pt-0.5">
+                )}
+
+                <button
+                  type="button"
+                  disabled={testingNtfy}
+                  onClick={() => void handleTestNtfy()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-semibold text-[#11151E] cursor-pointer disabled:opacity-50"
+                  style={{
+                    background: 'linear-gradient(135deg, #F5DC9F 0%, #EAB875 100%)',
+                  }}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{testingNtfy ? '正在从绿云下发测试弹窗...' : '立即测试手机弹窗提醒'}</span>
+                </button>
+
+                {/* Optional ntfy mirror channel */}
+                <details className="rounded-xl bg-white/4 px-3 py-2 text-xs">
+                  <summary
+                    className="cursor-pointer select-none font-medium text-[11px]"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    高级选项：同时镜像推送到 ntfy 频道（可选）
+                  </summary>
+                  <div className="space-y-2 pt-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span style={{ color: 'var(--text-tertiary)' }}>
+                        绿云价格巡检开关（{activeAlertCount} 条待触发）
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={ntfyEnabled}
+                          onChange={(e) => setNtfyEnabled(e.target.checked)}
+                          className="accent-[#6EE7A8]"
+                        />
+                        <span>启用</span>
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={ntfyTopic}
+                        onChange={(e) => setNtfyTopic(e.target.value)}
+                        placeholder="ntfy 专属频道名 (可选)"
+                        className="flex-1 rounded-xl px-3 py-1.5 bg-white/8 border border-white/15 outline-none font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCopyTopic}
+                        aria-label="复制频道名"
+                        className="liquid-glass flex h-8 w-8 shrink-0 items-center justify-center rounded-xl cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5 text-[#F2D492]" />
+                      </button>
+                    </div>
+                    <input
+                      type="url"
+                      value={ntfyServer}
+                      onChange={(e) => setNtfyServer(e.target.value)}
+                      placeholder="https://ntfy.sh"
+                      className="w-full rounded-xl px-3 py-1.5 bg-white/8 border border-white/15 outline-none"
+                    />
                     <button
                       type="button"
                       onClick={() => void handleSaveNtfy()}
-                      className="flex-1 rounded-xl py-2 font-semibold bg-white/10 hover:bg-white/15 cursor-pointer"
+                      className="w-full rounded-xl py-1.5 font-semibold bg-white/10 hover:bg-white/15 cursor-pointer"
                     >
-                      保存配置
-                    </button>
-                    <button
-                      type="button"
-                      disabled={testingNtfy || !ntfyTopic.trim()}
-                      onClick={() => void handleTestNtfy()}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold text-[#11151E] cursor-pointer disabled:opacity-50"
-                      style={{
-                        background: 'linear-gradient(135deg, #F5DC9F 0%, #EAB875 100%)',
-                      }}
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      <span>{testingNtfy ? '发送中...' : '发送测试推送'}</span>
+                      保存 ntfy 配置
                     </button>
                   </div>
-                </div>
+                </details>
               </div>
 
               {/* 4. Optional LLM API Key */}

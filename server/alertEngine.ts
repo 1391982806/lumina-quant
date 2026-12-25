@@ -148,6 +148,65 @@ export function resetPriceAlert(id: string): PriceAlert | null {
   return updated;
 }
 
+export interface AlertPushEvent {
+  id: string;
+  title: string;
+  message: string;
+  symbol?: string;
+  priority: 'default' | 'high' | 'urgent';
+  timestamp: string;
+}
+
+type AlertEventListener = (event: AlertPushEvent) => void;
+const alertListeners = new Set<AlertEventListener>();
+const recentPushEvents: AlertPushEvent[] = [];
+
+export function subscribeAlertEvents(listener: AlertEventListener): () => void {
+  alertListeners.add(listener);
+  return () => {
+    alertListeners.delete(listener);
+  };
+}
+
+export function getRecentPushEvents(sinceId?: string): AlertPushEvent[] {
+  if (!sinceId) return [];
+  const idx = recentPushEvents.findIndex((e) => e.id === sinceId);
+  if (idx === -1) return [];
+  return recentPushEvents.slice(idx + 1);
+}
+
+export function getConnectedAlertClients(): number {
+  return alertListeners.size;
+}
+
+export function broadcastAlertEvent(input: {
+  title: string;
+  message: string;
+  symbol?: string;
+  priority?: 'default' | 'high' | 'urgent';
+}): AlertPushEvent {
+  const evt: AlertPushEvent = {
+    id: `ev-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    title: input.title,
+    message: input.message,
+    symbol: input.symbol,
+    priority: input.priority ?? 'high',
+    timestamp: new Date().toISOString(),
+  };
+  recentPushEvents.push(evt);
+  if (recentPushEvents.length > 30) {
+    recentPushEvents.splice(0, recentPushEvents.length - 30);
+  }
+  for (const listener of alertListeners) {
+    try {
+      listener(evt);
+    } catch {
+      // ignore closed listener
+    }
+  }
+  return evt;
+}
+
 export async function sendNtfyPush(payload: {
   title: string;
   message: string;
@@ -216,9 +275,21 @@ async function checkAlertsTick(): Promise<void> {
         const priceStr = asset.price >= 1 ? `$${asset.price.toFixed(2)}` : `$${asset.price.toFixed(5)}`;
         const targetStr = alert.targetPrice >= 1 ? `$${alert.targetPrice.toFixed(2)}` : `$${alert.targetPrice.toFixed(5)}`;
 
+        const title = `Lumina 盯盘预警：${alert.zhName} (${alert.displaySymbol}) ${dirText}`;
+        const message = `当前现价 ${priceStr}（24h ${asset.changePercent24h >= 0 ? '+' : ''}${asset.changePercent24h.toFixed(2)}%），触发设定值 ${targetStr}${alert.note ? `\n备注：${alert.note}` : ''}`;
+
+        // 1. Instantly push to all connected native Android Lumina Quant clients via SSE
+        broadcastAlertEvent({
+          title,
+          message,
+          symbol: alert.symbol,
+          priority: 'high',
+        });
+
+        // 2. Also mirror to ntfy if configured
         await sendNtfyPush({
-          title: `Lumina 盯盘预警：${alert.zhName} (${alert.displaySymbol}) ${dirText}`,
-          message: `当前现价 ${priceStr}（24h ${asset.changePercent24h >= 0 ? '+' : ''}${asset.changePercent24h.toFixed(2)}%），触发设定值 ${targetStr}${alert.note ? `\n备注：${alert.note}` : ''}`,
+          title,
+          message,
           priority: 'high',
           tags: [alert.condition === 'above' ? 'chart_with_upwards_trend' : 'rotating_light'],
         });

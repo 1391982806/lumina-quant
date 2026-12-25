@@ -28,12 +28,16 @@ import {
 import { getSecIntelForStock } from './secEdgar.ts';
 import { runStrategyBacktest } from './backtestEngine.ts';
 import {
+  broadcastAlertEvent,
   createPriceAlert,
   deletePriceAlert,
   getAlertState,
+  getConnectedAlertClients,
+  getRecentPushEvents,
   resetPriceAlert,
   sendNtfyPush,
   startAlertMonitor,
+  subscribeAlertEvents,
   updateNtfyConfig,
   type AlertCondition,
 } from './alertEngine.ts';
@@ -593,9 +597,52 @@ ${modeInstructions[mode] ?? modeInstructions.standard}`;
   }
 });
 
-// ================= 24/7 NTFY PRICE ALERT ENDPOINTS =================
+// ================= 24/7 NATIVE SSE + NTFY PRICE ALERT ENDPOINTS =================
+app.get('/api/alerts/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  res.write(': connected\n\n');
+
+  const sinceId = typeof req.query.since === 'string' ? req.query.since.trim() : '';
+  if (sinceId) {
+    const missed = getRecentPushEvents(sinceId);
+    for (const evt of missed) {
+      res.write(`id: ${evt.id}\nevent: alert\ndata: ${JSON.stringify(evt)}\n\n`);
+    }
+  }
+
+  const unsubscribe = subscribeAlertEvents((evt) => {
+    try {
+      res.write(`id: ${evt.id}\nevent: alert\ndata: ${JSON.stringify(evt)}\n\n`);
+    } catch {
+      // client disconnected
+    }
+  });
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      unsubscribe();
+    }
+  }, 25_000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
+
 app.get('/api/alerts', (_req, res) => {
-  res.json(getAlertState());
+  res.json({
+    ...getAlertState(),
+    nativeClients: getConnectedAlertClients(),
+  });
 });
 
 app.post('/api/alerts/config', (req, res) => {
@@ -660,14 +707,41 @@ app.post('/api/alerts/test', async (req, res) => {
       serverUrl?: string;
       topic?: string;
     };
-    const result = await sendNtfyPush({
-      title: 'Lumina Quant 盯盘推送测试成功',
-      message: '你的绿云服务器 24 小时行情预警通道已连通！当自选标的触及目标价或止损位时，手机将第一时间收到推送。',
+    const title = 'Lumina Quant 盯盘推送测试成功';
+    const message =
+      '你的绿云服务器 24 小时行情预警通道已连通！当自选标的触及目标价或止损位时，手机将第一时间收到原生弹窗提醒。';
+
+    // Always broadcast to native Android Lumina Quant clients immediately
+    const event = broadcastAlertEvent({
+      title,
+      message,
       priority: 'high',
-      tags: ['white_check_mark', 'bell'],
-      configOverride: { serverUrl, topic },
     });
-    res.json(result);
+    const nativeClients = getConnectedAlertClients();
+
+    // Also attempt ntfy if configured (non-fatal if user only uses native push)
+    let ntfyResult: { ok: boolean; status?: number; error?: string; endpoint: string } = {
+      ok: false,
+      endpoint: '',
+    };
+    if (topic?.trim() || getAlertState().config.topic) {
+      ntfyResult = await sendNtfyPush({
+        title,
+        message,
+        priority: 'high',
+        tags: ['white_check_mark', 'bell'],
+        configOverride: { serverUrl, topic },
+      });
+    }
+
+    res.json({
+      ok: nativeClients > 0 || ntfyResult.ok,
+      nativeClients,
+      eventId: event.id,
+      ntfy: ntfyResult,
+      status: ntfyResult.status ?? 200,
+      endpoint: ntfyResult.endpoint,
+    });
   } catch (err) {
     res.status(500).json({ ok: false, error: String(err) });
   }

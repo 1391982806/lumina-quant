@@ -493,7 +493,13 @@ export async function resetAlertApi(
 
 export async function testNtfyPushApi(
   configOverride?: Partial<NtfyConfig>
-): Promise<{ ok: boolean; status?: number; error?: string; endpoint?: string }> {
+): Promise<{
+  ok: boolean;
+  nativeClients?: number;
+  status?: number;
+  error?: string;
+  endpoint?: string;
+}> {
   const res = await fetch(apiUrl('/api/alerts/test'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -501,6 +507,7 @@ export async function testNtfyPushApi(
   });
   return (await res.json()) as {
     ok: boolean;
+    nativeClients?: number;
     status?: number;
     error?: string;
     endpoint?: string;
