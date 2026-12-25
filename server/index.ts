@@ -27,6 +27,16 @@ import {
 } from './newsEngine.ts';
 import { getSecIntelForStock } from './secEdgar.ts';
 import { runStrategyBacktest } from './backtestEngine.ts';
+import {
+  createPriceAlert,
+  deletePriceAlert,
+  getAlertState,
+  resetPriceAlert,
+  sendNtfyPush,
+  startAlertMonitor,
+  updateNtfyConfig,
+  type AlertCondition,
+} from './alertEngine.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '../dist');
@@ -583,6 +593,86 @@ ${modeInstructions[mode] ?? modeInstructions.standard}`;
   }
 });
 
+// ================= 24/7 NTFY PRICE ALERT ENDPOINTS =================
+app.get('/api/alerts', (_req, res) => {
+  res.json(getAlertState());
+});
+
+app.post('/api/alerts/config', (req, res) => {
+  try {
+    const { serverUrl, topic, enabled } = req.body as {
+      serverUrl?: string;
+      topic?: string;
+      enabled?: boolean;
+    };
+    const config = updateNtfyConfig({ serverUrl, topic, enabled });
+    res.json({ ok: true, config });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+app.post('/api/alerts', (req, res) => {
+  try {
+    const { symbol, displaySymbol, zhName, condition, targetPrice, note } = req.body as {
+      symbol?: string;
+      displaySymbol?: string;
+      zhName?: string;
+      condition?: AlertCondition;
+      targetPrice?: number;
+      note?: string;
+    };
+    if (!symbol || !Number.isFinite(Number(targetPrice)) || Number(targetPrice) <= 0) {
+      res.status(400).json({ error: '请填写有效的标的和目标价格' });
+      return;
+    }
+    const alert = createPriceAlert({
+      symbol,
+      displaySymbol: displaySymbol || symbol,
+      zhName: zhName || displaySymbol || symbol,
+      condition: condition === 'below' ? 'below' : 'above',
+      targetPrice: Number(targetPrice),
+      note,
+    });
+    res.json({ ok: true, alert, ...getAlertState() });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+app.delete('/api/alerts/:id', (req, res) => {
+  const removed = deletePriceAlert(req.params.id);
+  res.json({ ok: removed, ...getAlertState() });
+});
+
+app.post('/api/alerts/:id/reset', (req, res) => {
+  const alert = resetPriceAlert(req.params.id);
+  if (!alert) {
+    res.status(404).json({ error: 'Alert not found' });
+    return;
+  }
+  res.json({ ok: true, alert, ...getAlertState() });
+});
+
+app.post('/api/alerts/test', async (req, res) => {
+  try {
+    const { serverUrl, topic } = (req.body ?? {}) as {
+      serverUrl?: string;
+      topic?: string;
+    };
+    const result = await sendNtfyPush({
+      title: 'Lumina Quant 盯盘推送测试成功',
+      message: '你的绿云服务器 24 小时行情预警通道已连通！当自选标的触及目标价或止损位时，手机将第一时间收到推送。',
+      priority: 'high',
+      tags: ['white_check_mark', 'bell'],
+      configOverride: { serverUrl, topic },
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: String(err) });
+  }
+});
+
 // Serve built production frontend directly on 0.0.0.0:3001 for ultra-fast mobile LAN access
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
@@ -594,4 +684,5 @@ if (fs.existsSync(DIST_DIR)) {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Lumina Quant API + App listening on http://0.0.0.0:${PORT}`);
+  startAlertMonitor();
 });

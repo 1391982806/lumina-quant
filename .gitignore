@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-ssr/
 *.apk
+server/data/
 *.local
 .env
 .env.*

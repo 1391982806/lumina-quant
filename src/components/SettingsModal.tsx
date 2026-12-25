@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { toast } from 'sonner';
 import {
+  Bell,
   CandlestickChart,
   Check,
+  Copy,
   Globe,
   KeyRound,
   Palette,
+  Send,
   Server,
   Sparkles,
   X,
@@ -15,9 +18,12 @@ import type { KlineSourceConfig, LLMConfig } from '../types/market';
 import {
   CRYPTO_KLINE_PROVIDERS,
   STOCK_KLINE_PROVIDERS,
+  fetchAlertsState,
   getApiBaseUrl,
+  saveNtfyConfig,
   setApiBaseUrl,
   testApiConnection,
+  testNtfyPushApi,
 } from '../services/api';
 import { IOS_SPRING } from './LiquidGlass';
 
@@ -46,6 +52,67 @@ export function SettingsModal({
 }: Props) {
   const [serverInput, setServerInput] = useState<string>(() => getApiBaseUrl());
   const [testingConn, setTestingConn] = useState(false);
+  const [ntfyServer, setNtfyServer] = useState('https://ntfy.sh');
+  const [ntfyTopic, setNtfyTopic] = useState('');
+  const [ntfyEnabled, setNtfyEnabled] = useState(true);
+  const [activeAlertCount, setActiveAlertCount] = useState(0);
+  const [testingNtfy, setTestingNtfy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    fetchAlertsState()
+      .then((res) => {
+        setNtfyServer(res.config.serverUrl || 'https://ntfy.sh');
+        setNtfyTopic(res.config.topic || '');
+        setNtfyEnabled(res.config.enabled);
+        setActiveAlertCount(res.alerts.filter((a) => !a.triggeredAt).length);
+      })
+      .catch(() => {});
+  }, [open]);
+
+  const handleSaveNtfy = async () => {
+    try {
+      const res = await saveNtfyConfig({
+        serverUrl: ntfyServer,
+        topic: ntfyTopic,
+        enabled: ntfyEnabled,
+      });
+      setNtfyServer(res.config.serverUrl);
+      setNtfyTopic(res.config.topic);
+      toast.success('绿云 ntfy 盯盘推送配置已保存');
+    } catch {
+      toast.error('保存失败，请确认绿云后端已连接');
+    }
+  };
+
+  const handleTestNtfy = async () => {
+    setTestingNtfy(true);
+    try {
+      await saveNtfyConfig({
+        serverUrl: ntfyServer,
+        topic: ntfyTopic,
+        enabled: ntfyEnabled,
+      });
+      const res = await testNtfyPushApi({ serverUrl: ntfyServer, topic: ntfyTopic });
+      if (res.ok) {
+        toast.success(`测试推送已发出！请在手机 ntfy App 订阅「${ntfyTopic}」查看`);
+      } else {
+        toast.error(`推送失败：${res.error ?? '请检查网络'}`);
+      }
+    } catch {
+      toast.error('发送测试推送失败');
+    } finally {
+      setTestingNtfy(false);
+    }
+  };
+
+  const handleCopyTopic = () => {
+    if (!ntfyTopic) return;
+    navigator.clipboard?.writeText(ntfyTopic).then(
+      () => toast.success(`已复制频道名：${ntfyTopic}`),
+      () => toast.info(`频道名：${ntfyTopic}`)
+    );
+  };
 
   const handleSaveServer = async () => {
     const saved = setApiBaseUrl(serverInput);
@@ -335,6 +402,79 @@ export function SettingsModal({
                   >
                     {testingConn ? '测试中...' : '保存并测试'}
                   </button>
+                </div>
+              </div>
+
+              {/* 3.5 24/7 GreenCloud ntfy Mobile Push Alerts */}
+              <div
+                className="rounded-2xl p-4 space-y-2.5"
+                style={{ background: 'rgba(255,255,255,0.05)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <Bell className="h-4 w-4 text-[#F2D492]" />
+                    <span>24h 绿云盯盘推送 (ntfy)</span>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ntfyEnabled}
+                      onChange={(e) => setNtfyEnabled(e.target.checked)}
+                      className="accent-[#6EE7A8]"
+                    />
+                    <span>{activeAlertCount > 0 ? `监控 ${activeAlertCount} 条` : '启用'}</span>
+                  </label>
+                </div>
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  手机装免费 <b>ntfy</b> App → 点「+」订阅下方专属频道名，绿云后端 24 小时盯盘，到价直接锁屏震动推送。
+                </p>
+
+                <div className="space-y-2 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={ntfyTopic}
+                      onChange={(e) => setNtfyTopic(e.target.value)}
+                      placeholder="你的专属隐私频道名 (如 lumina-quant-xxxx)"
+                      className="flex-1 rounded-xl px-3 py-2 bg-white/8 border border-white/15 outline-none font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCopyTopic}
+                      aria-label="复制频道名"
+                      className="liquid-glass flex h-9 w-9 shrink-0 items-center justify-center rounded-xl cursor-pointer"
+                    >
+                      <Copy className="h-3.5 w-3.5 text-[#F2D492]" />
+                    </button>
+                  </div>
+                  <input
+                    type="url"
+                    value={ntfyServer}
+                    onChange={(e) => setNtfyServer(e.target.value)}
+                    placeholder="https://ntfy.sh (或你的自建 ntfy 地址)"
+                    className="w-full rounded-xl px-3 py-2 bg-white/8 border border-white/15 outline-none"
+                  />
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveNtfy()}
+                      className="flex-1 rounded-xl py-2 font-semibold bg-white/10 hover:bg-white/15 cursor-pointer"
+                    >
+                      保存配置
+                    </button>
+                    <button
+                      type="button"
+                      disabled={testingNtfy || !ntfyTopic.trim()}
+                      onClick={() => void handleTestNtfy()}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 font-semibold text-[#11151E] cursor-pointer disabled:opacity-50"
+                      style={{
+                        background: 'linear-gradient(135deg, #F5DC9F 0%, #EAB875 100%)',
+                      }}
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{testingNtfy ? '发送中...' : '发送测试推送'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 

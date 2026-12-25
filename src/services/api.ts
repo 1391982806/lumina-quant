@@ -409,6 +409,104 @@ export async function synthesizeAIAdvice(
   return (await res.json()) as { advice: AIQuantAdvice; llmWarning?: string };
 }
 
+export interface NtfyConfig {
+  serverUrl: string;
+  topic: string;
+  enabled: boolean;
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  displaySymbol: string;
+  zhName: string;
+  condition: 'above' | 'below';
+  targetPrice: number;
+  note: string;
+  createdAt: string;
+  triggeredAt?: string;
+  triggeredPrice?: number;
+}
+
+export async function fetchAlertsState(): Promise<{
+  config: NtfyConfig;
+  alerts: PriceAlert[];
+}> {
+  const res = await fetch(apiUrl('/api/alerts'));
+  if (!res.ok) throw new Error(`Failed to fetch alerts (${res.status})`);
+  return (await res.json()) as { config: NtfyConfig; alerts: PriceAlert[] };
+}
+
+export async function saveNtfyConfig(
+  patch: Partial<NtfyConfig>
+): Promise<{ ok: boolean; config: NtfyConfig }> {
+  const res = await fetch(apiUrl('/api/alerts/config'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(`Failed to save ntfy config (${res.status})`);
+  return (await res.json()) as { ok: boolean; config: NtfyConfig };
+}
+
+export async function createAlertApi(payload: {
+  symbol: string;
+  displaySymbol: string;
+  zhName: string;
+  condition: 'above' | 'below';
+  targetPrice: number;
+  note?: string;
+}): Promise<{ ok: boolean; alert: PriceAlert; config: NtfyConfig; alerts: PriceAlert[] }> {
+  const res = await fetch(apiUrl('/api/alerts'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Failed to create alert (${res.status})`);
+  return (await res.json()) as {
+    ok: boolean;
+    alert: PriceAlert;
+    config: NtfyConfig;
+    alerts: PriceAlert[];
+  };
+}
+
+export async function deleteAlertApi(
+  id: string
+): Promise<{ ok: boolean; config: NtfyConfig; alerts: PriceAlert[] }> {
+  const res = await fetch(apiUrl(`/api/alerts/${encodeURIComponent(id)}`), {
+    method: 'DELETE',
+  });
+  if (!res.ok) throw new Error(`Failed to delete alert (${res.status})`);
+  return (await res.json()) as { ok: boolean; config: NtfyConfig; alerts: PriceAlert[] };
+}
+
+export async function resetAlertApi(
+  id: string
+): Promise<{ ok: boolean; config: NtfyConfig; alerts: PriceAlert[] }> {
+  const res = await fetch(apiUrl(`/api/alerts/${encodeURIComponent(id)}/reset`), {
+    method: 'POST',
+  });
+  if (!res.ok) throw new Error(`Failed to reset alert (${res.status})`);
+  return (await res.json()) as { ok: boolean; config: NtfyConfig; alerts: PriceAlert[] };
+}
+
+export async function testNtfyPushApi(
+  configOverride?: Partial<NtfyConfig>
+): Promise<{ ok: boolean; status?: number; error?: string; endpoint?: string }> {
+  const res = await fetch(apiUrl('/api/alerts/test'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(configOverride ?? {}),
+  });
+  return (await res.json()) as {
+    ok: boolean;
+    status?: number;
+    error?: string;
+    endpoint?: string;
+  };
+}
+
 /**
  * Subscribe to real-time Binance Spot WebSocket mini-tickers for all crypto assets.
  * Automatically fails gracefully if WebSocket is unavailable.

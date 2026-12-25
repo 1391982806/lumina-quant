@@ -1,10 +1,12 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { AnimatePresence, motion, type PanInfo } from 'framer-motion';
 import NumberFlow from '@number-flow/react';
+import { toast } from 'sonner';
 import {
   Activity,
   AlertTriangle,
   BarChart3,
+  Bell,
   Boxes,
   Building2,
   CheckCircle2,
@@ -17,11 +19,13 @@ import {
   Layers,
   Network,
   RefreshCw,
+  RotateCcw,
   Scale,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Target,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import type {
@@ -34,10 +38,15 @@ import type {
 import {
   CRYPTO_KLINE_PROVIDERS,
   STOCK_KLINE_PROVIDERS,
+  createAlertApi,
+  deleteAlertApi,
+  fetchAlertsState,
   fetchAssetDetail,
   fetchAssetKlines,
+  resetAlertApi,
   synthesizeAIAdvice,
   type AssetDetailPayload,
+  type PriceAlert,
 } from '../services/api';
 import {
   assetArtworkGradient,
@@ -171,6 +180,80 @@ export function AssetDetailSheet({
   const [reanalyzing, setReanalyzing] = useState(false);
   const [llmNotice, setLlmNotice] = useState<string | null>(null);
   const [showAILevels, setShowAILevels] = useState(true);
+
+  // 24/7 GreenCloud ntfy price alert drawer state
+  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
+  const [assetAlerts, setAssetAlerts] = useState<PriceAlert[]>([]);
+  const [ntfyTopic, setNtfyTopic] = useState('');
+  const [alertCondition, setAlertCondition] = useState<'above' | 'below'>('above');
+  const [alertTargetUsd, setAlertTargetUsd] = useState('');
+  const [alertNote, setAlertNote] = useState('');
+  const [savingAlert, setSavingAlert] = useState(false);
+
+  useEffect(() => {
+    if (!asset || !open) {
+      setAlertDrawerOpen(false);
+      return;
+    }
+    setAlertTargetUsd((asset.price * 1.03).toPrecision(5));
+    fetchAlertsState()
+      .then((res) => {
+        setNtfyTopic(res.config.topic);
+        setAssetAlerts(res.alerts.filter((a) => a.symbol === asset.symbol));
+      })
+      .catch(() => {});
+  }, [asset?.symbol, open]);
+
+  const handleCreateAlert = async () => {
+    if (!asset) return;
+    const priceNum = Number(alertTargetUsd);
+    if (!Number.isFinite(priceNum) || priceNum <= 0) {
+      toast.error('请输入有效的美元目标价格');
+      return;
+    }
+    setSavingAlert(true);
+    try {
+      const res = await createAlertApi({
+        symbol: asset.symbol,
+        displaySymbol: asset.displaySymbol,
+        zhName: asset.zhName,
+        condition: alertCondition,
+        targetPrice: priceNum,
+        note: alertNote,
+      });
+      setAssetAlerts(res.alerts.filter((a) => a.symbol === asset.symbol));
+      setAlertNote('');
+      toast.success(
+        `已开启 24h 绿云盯盘：${asset.displaySymbol} ${alertCondition === 'above' ? '≥' : '≤'} $${priceNum}`
+      );
+    } catch {
+      toast.error('创建预警失败，请检查绿云服务连接');
+    } finally {
+      setSavingAlert(false);
+    }
+  };
+
+  const handleDeleteAlert = async (id: string) => {
+    if (!asset) return;
+    try {
+      const res = await deleteAlertApi(id);
+      setAssetAlerts(res.alerts.filter((a) => a.symbol === asset.symbol));
+      toast.success('已删除该价格预警');
+    } catch {
+      toast.error('删除预警失败');
+    }
+  };
+
+  const handleResetAlert = async (id: string) => {
+    if (!asset) return;
+    try {
+      const res = await resetAlertApi(id);
+      setAssetAlerts(res.alerts.filter((a) => a.symbol === asset.symbol));
+      toast.success('已重新激活该价格预警');
+    } catch {
+      toast.error('重置预警失败');
+    }
+  };
 
   useEffect(() => {
     if (!asset || !open) {
@@ -383,15 +466,31 @@ export function AssetDetailSheet({
                   ]}
                 />
 
-                <button
-                  type="button"
-                  onClick={handleReanalyze}
-                  disabled={reanalyzing}
-                  aria-label="重新 AI 推演"
-                  className="liquid-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer text-[#F2D492] disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-4 w-4 ${reanalyzing ? 'animate-spin' : ''}`} />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAlertDrawerOpen((v) => !v)}
+                    aria-label="设置 24h 价格预警推送"
+                    className="liquid-glass relative flex h-9 w-9 items-center justify-center rounded-full cursor-pointer text-[#F2D492]"
+                    style={{
+                      borderColor: alertDrawerOpen ? '#F2D492' : undefined,
+                    }}
+                  >
+                    <Bell className="h-4 w-4" />
+                    {assetAlerts.some((a) => !a.triggeredAt) && (
+                      <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#6EE7A8]" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReanalyze}
+                    disabled={reanalyzing}
+                    aria-label="重新 AI 推演"
+                    className="liquid-glass flex h-9 w-9 items-center justify-center rounded-full cursor-pointer text-[#F2D492] disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${reanalyzing ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
               </div>
             </motion.div>
 
@@ -484,6 +583,208 @@ export function AssetDetailSheet({
                   </button>
                 )}
               </motion.div>
+
+              {/* Inline 24/7 GreenCloud ntfy Price Alert Drawer */}
+              <AnimatePresence>
+                {alertDrawerOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={IOS_SOFT_SPRING}
+                    className="overflow-hidden"
+                  >
+                    <div className="overcast-group mt-3 p-3.5 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold flex items-center gap-1.5">
+                          <Bell className="h-3.5 w-3.5 text-[#F2D492]" />
+                          24h 绿云盯盘推送 ({asset.displaySymbol})
+                        </span>
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="text-[11px] text-[#6EE7A8] underline cursor-pointer"
+                          >
+                            频道：{ntfyTopic || '去设置'}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Quick 1-Tap AI TP1 / SL / ±3% Presets */}
+                      <div className="flex flex-wrap gap-1.5">
+                        {aiAdvice && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAlertCondition('above');
+                                setAlertTargetUsd(String(aiAdvice.tradePlan.takeProfit1));
+                                setAlertNote('触及 AI 止盈位 TP1');
+                              }}
+                              className="rounded-full px-2.5 py-1 text-[10px] font-semibold bg-[#6EE7A8]/15 text-[#6EE7A8] cursor-pointer"
+                            >
+                              AI 止盈 ${aiAdvice.tradePlan.takeProfit1}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAlertCondition('below');
+                                setAlertTargetUsd(String(aiAdvice.tradePlan.stopLoss));
+                                setAlertNote('跌破 AI 止损位 SL');
+                              }}
+                              className="rounded-full px-2.5 py-1 text-[10px] font-semibold bg-[#FF7B72]/15 text-[#FF7B72] cursor-pointer"
+                            >
+                              AI 止损 ${aiAdvice.tradePlan.stopLoss}
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlertCondition('above');
+                            setAlertTargetUsd((asset.price * 1.03).toPrecision(5));
+                          }}
+                          className="rounded-full px-2.5 py-1 text-[10px] bg-white/8 cursor-pointer"
+                        >
+                          +3%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlertCondition('below');
+                            setAlertTargetUsd((asset.price * 0.97).toPrecision(5));
+                          }}
+                          className="rounded-full px-2.5 py-1 text-[10px] bg-white/8 cursor-pointer"
+                        >
+                          -3%
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <div className="inline-flex rounded-xl p-0.5 bg-white/8 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setAlertCondition('above')}
+                            className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                            style={{
+                              background:
+                                alertCondition === 'above'
+                                  ? 'rgba(110,231,168,0.22)'
+                                  : 'transparent',
+                              color:
+                                alertCondition === 'above'
+                                  ? '#6EE7A8'
+                                  : 'var(--text-secondary)',
+                            }}
+                          >
+                            涨破 ≥
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAlertCondition('below')}
+                            className="rounded-lg px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                            style={{
+                              background:
+                                alertCondition === 'below'
+                                  ? 'rgba(255,123,114,0.22)'
+                                  : 'transparent',
+                              color:
+                                alertCondition === 'below'
+                                  ? '#FF7B72'
+                                  : 'var(--text-secondary)',
+                            }}
+                          >
+                            跌破 ≤
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          step="any"
+                          value={alertTargetUsd}
+                          onChange={(e) => setAlertTargetUsd(e.target.value)}
+                          placeholder="美元目标价"
+                          className="flex-1 min-w-0 rounded-xl px-3 py-1.5 bg-white/8 border border-white/15 outline-none tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingAlert}
+                          onClick={() => void handleCreateAlert()}
+                          className="shrink-0 rounded-xl px-3 py-1.5 font-semibold text-[#11151E] cursor-pointer disabled:opacity-50"
+                          style={{
+                            background: 'linear-gradient(135deg, #F5DC9F, #EAB875)',
+                          }}
+                        >
+                          {savingAlert ? '...' : '开启盯盘'}
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={alertNote}
+                        onChange={(e) => setAlertNote(e.target.value)}
+                        placeholder="备注（可选，推送时会一并显示，如：突破加仓）"
+                        className="w-full rounded-xl px-3 py-1.5 bg-white/6 border border-white/10 outline-none text-[11px]"
+                      />
+
+                      {assetAlerts.length > 0 && (
+                        <div className="space-y-1.5 pt-1 border-t border-white/10">
+                          {assetAlerts.map((al) => (
+                            <div
+                              key={al.id}
+                              className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 bg-white/[0.045] text-[11px] tabular-nums"
+                            >
+                              <div className="min-w-0">
+                                <span
+                                  className="font-bold mr-1.5"
+                                  style={{
+                                    color: al.condition === 'above' ? '#6EE7A8' : '#FF7B72',
+                                  }}
+                                >
+                                  {al.condition === 'above' ? '涨破 ≥' : '跌破 ≤'} ${al.targetPrice}
+                                </span>
+                                {al.triggeredAt ? (
+                                  <span className="text-[10px] text-[#F2D492]">已触发</span>
+                                ) : (
+                                  <span className="text-[10px] text-[#6EE7A8]">24h 监控中</span>
+                                )}
+                                {al.note && (
+                                  <div
+                                    className="text-[10px] truncate"
+                                    style={{ color: 'var(--text-tertiary)' }}
+                                  >
+                                    {al.note}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {al.triggeredAt && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleResetAlert(al.id)}
+                                    aria-label="重新激活预警"
+                                    className="p-1 opacity-75 hover:opacity-100 cursor-pointer text-[#F2D492]"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteAlert(al.id)}
+                                  aria-label="删除预警"
+                                  className="p-1 opacity-65 hover:opacity-100 cursor-pointer text-[#FF7B72]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {loading && !detail ? (
                 <div className="py-20 flex flex-col items-center justify-center gap-3">
